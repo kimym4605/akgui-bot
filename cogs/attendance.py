@@ -552,7 +552,7 @@ class Attendance(commands.Cog):
                 value=f"{names}\n-# `/악귀상점`의 출석 보호권으로 되살릴 수 있어요.",
                 inline=False,
             )
-        steps = " → ".join(f"{d}일" for d, _, _ in attend_tier.TIERS)
+        steps = " → ".join(f"{attend_tier.medal(t)} {t[0]}일" for t in attend_tier.TIERS)
         embed.add_field(name="📆 출석 메달",
                         value=f"누적 {steps}마다 이름 옆 메달이 한 단계씩 올라가요.", inline=False)
         # 멘션 글씨는 보이되 핑은 안 쏴요 (순위표가 사람들을 호출하면 시끄러워요).
@@ -601,8 +601,10 @@ class Attendance(commands.Cog):
 
         streak = info["streak"]
         lines = [f"획득 악귀코인: **+{info['coinGain']}개**"]
-        if new_badge:
-            lines.insert(0, f"🏅 **출석 배지 업그레이드!** 이름 옆 메달이 **{new_badge}**(으)로 바뀌었어요")
+        tier = attend_tier.tier_for(total)
+        if new_badge and tier:
+            lines.insert(0, f"{attend_tier.medal(tier)} **출석 메달 업그레이드!** "
+                            f"이름 옆 메달이 **{new_badge}**(으)로 바뀌었어요")
         # 보너스가 붙었으면 **왜 더 받았는지** 한 줄로 보여줘요. 숫자만 바뀌면 왜 늘었는지 몰라요.
         if info.get("streakBonus"):
             lines.append(f"　└ 🔥 연속 {streak}일 보너스 **+{info['streakBonus']}**")
@@ -631,15 +633,26 @@ class Attendance(commands.Cog):
             lines.append(tail)
         nxt = attend_tier.next_tier(total)
         if nxt:
-            lines.append(f"-# 📆 누적 {total}일 · 다음 메달 **{nxt[1]}**까지 {nxt[0] - total}일")
+            lines.append(f"-# 📆 누적 {total}일 · 다음 메달 {attend_tier.medal(nxt)} "
+                         f"**{nxt[1]}**까지 {nxt[0] - total}일")
 
         embed = discord.Embed(
             title="✅ 출석 완료!",
             description="\n".join(lines),
             color=0x57F287,
         )
-        embed.set_thumbnail(url="attachment://coin.png")
-        coin_file = discord.File(COIN_IMAGE_PATH, filename="coin.png")
+        # 🏅 오른쪽 그림: 메달이 있으면 **내 메달 그림**, 단계가 막 올랐으면 **크게** 보여줘요.
+        #    메달이 없으면(7일 미만) 예전처럼 코인 그림이에요.
+        medal_path = attend_tier.medal_path(tier) if tier else None
+        if medal_path:
+            coin_file = discord.File(medal_path, filename="medal.png")
+            if new_badge:
+                embed.set_image(url="attachment://medal.png")
+            else:
+                embed.set_thumbnail(url="attachment://medal.png")
+        else:
+            embed.set_thumbnail(url="attachment://coin.png")
+            coin_file = discord.File(COIN_IMAGE_PATH, filename="coin.png")
 
         # 🚨 **여기에 소비 버튼을 붙이지 마세요** (2026-10-17 사용자 지시).
         #

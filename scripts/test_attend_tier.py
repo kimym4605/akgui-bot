@@ -41,6 +41,12 @@ for _, _, key in attend_tier.TIERS:
           f"{p.stat().st_size // 1024}KB" if p.is_file() else "없음")
 
 
+for t in attend_tier.TIERS:
+    m = attend_tier.medal(t)
+    check(f"{t[2]} 메달은 그림 이모지", m.startswith(f"<:akg_medal_{t[2]}:"), m)
+    check(f"{t[2]} 메달 그림 파일 경로", attend_tier.medal_path(t) is not None)
+
+
 # ---- 가짜 디스코드 ----
 _next_id = [100]
 

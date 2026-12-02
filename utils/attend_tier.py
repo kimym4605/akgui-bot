@@ -59,6 +59,23 @@ def next_tier(total: int) -> tuple[int, str, str] | None:
     return next((t for t in TIERS if total < t[0]), None)
 
 
+# 그림 이모지(`akg_medal_<키>`)가 없을 때만 쓰는 예비 이모지
+_FALLBACK = {"bronze": "🥉", "silver": "🥈", "gold": "🥇", "neon": "💠", "diamond": "💎", "legend": "👑"}
+
+
+def medal(tier: tuple[int, str, str]) -> str:
+    """글 안에 넣는 메달 **그림** 이모지(2026-12-03 방장: 이모지 말고 메달 그림으로).
+    🚨 임베드 **제목**에는 쓰지 마세요 — 커스텀 이모지가 글자로 보여요."""
+    from utils.custom_emoji import akg_text
+    return akg_text(f"medal_{tier[2]}", _FALLBACK.get(tier[2], "🏅"))
+
+
+def medal_path(tier: tuple[int, str, str]) -> str | None:
+    """메달 그림 파일(임베드 썸네일·큰 그림용). 없으면 None."""
+    path = os.path.join(_ICON_DIR, f"{tier[2]}.png")
+    return path if os.path.isfile(path) else None
+
+
 def _icon_bytes(key: str) -> bytes | None:
     path = os.path.join(_ICON_DIR, f"{key}.png")
     try:
