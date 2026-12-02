@@ -1,5 +1,7 @@
+import asyncio
 import io
 import logging
+from datetime import date
 from pathlib import Path
 
 import discord
@@ -9,7 +11,7 @@ from discord.ext import commands
 from cogs import mission
 from utils import profile_card, profile_service, stat_art
 from utils.channel_check import channel_key, restrict_to_channel
-from utils import attend_service, attend_tier
+from utils import attend_anim, attend_service, attend_tier
 from utils.settings_store import get_setting, set_setting
 
 log = logging.getLogger(__name__)
@@ -474,6 +476,7 @@ async def send_profile_card(interaction: discord.Interaction, target: discord.ab
 
 
 TIER_BACKFILL_KEY = "attend_tier_backfill_v1"
+_BG_TASKS: set[asyncio.Task] = set()   # 출석 연출 → 멈춘 그림 바꾸기 작업
 
 
 class Attendance(commands.Cog):
@@ -644,15 +647,25 @@ class Attendance(commands.Cog):
         # 🏅 오른쪽 그림: 메달이 있으면 **내 메달 그림**, 단계가 막 올랐으면 **크게** 보여줘요.
         #    메달이 없으면(7일 미만) 예전처럼 코인 그림이에요.
         medal_path = attend_tier.medal_path(tier) if tier else None
-        if medal_path:
-            coin_file = discord.File(medal_path, filename="medal.png")
-            if new_badge:
-                embed.set_image(url="attachment://medal.png")
-            else:
-                embed.set_thumbnail(url="attachment://medal.png")
-        else:
-            embed.set_thumbnail(url="attachment://coin.png")
-            coin_file = discord.File(COIN_IMAGE_PATH, filename="coin.png")
+
+        def thumb_file() -> discord.File:
+            """오른쪽 작은 그림. 바꿔 끼울 때 다시 붙여야 해서 함수로 만들어요(File은 한 번만 보내져요)."""
+            if medal_path:
+                return discord.File(medal_path, filename="medal.png")
+            return discord.File(COIN_IMAGE_PATH, filename="coin.png")
+
+        embed.set_thumbnail(url="attachment://medal.png" if medal_path else "attachment://coin.png")
+        coin_file = thumb_file()
+
+        # 📆 출석 도장 연출(2026-12-03) -> utils/attend_anim.py. 못 그리면 None → 아래 예전 방식 그대로.
+        anim = await attend_anim.render_async(
+            today=date.fromisoformat(attend_service._today_iso()),
+            name=interaction.user.display_name, streak=streak, total=total,
+            coin_gain=int(info.get("coinGain") or 0),
+            medal_key=tier[2] if (new_badge and tier) else None,
+            medal_title=tier[1].replace("📆 ", "") if tier else "")
+        if anim is None and new_badge and medal_path:
+            embed.set_image(url="attachment://medal.png")   # 연출이 없으면 새 메달을 크게(예전 동작)
 
         # 🚨 **여기에 소비 버튼을 붙이지 마세요** (2026-10-17 사용자 지시).
         #
@@ -666,7 +679,30 @@ class Attendance(commands.Cog):
         #    (🔓 도박 한도 연장권이 그래서 팔렸어요). 다만 **출석은 코인을 받는
         #    자리**라 성격이 반대고, 어디에 붙일지는 **먼저 물어볼 것.**
         #    -> [[project_akgui_shop_coin_sinks]] · [[project_akgui_card_gacha]]
-        await interaction.followup.send(embed=embed, file=coin_file)
+        if anim is None:
+            await interaction.followup.send(embed=embed, file=coin_file)
+            return
+
+        gif, still, seconds = anim
+        embed.set_image(url="attachment://attend.gif")
+        msg = await interaction.followup.send(
+            embed=embed, files=[coin_file, discord.File(io.BytesIO(gif), filename="attend.gif")], wait=True)
+
+        async def swap_to_still():
+            """연출이 끝나면 멈춘 그림으로 바꿔요(모듈 주석: 스크롤할 때마다 다시 찍히지 않게).
+            실패해도 GIF가 마지막 장에 멈춰 있으니 그대로 둬요."""
+            await asyncio.sleep(seconds + 1.5)
+            embed.set_image(url="attachment://attend.png")
+            try:
+                await msg.edit(embed=embed, attachments=[
+                    thumb_file(), discord.File(io.BytesIO(still), filename="attend.png")])
+            except discord.HTTPException:
+                log.info("📆 출석 연출 → 멈춘 그림 바꾸기 실패 (msg=%s)", msg.id)
+
+        # 참조를 쥐고 있어야 해요 — 안 그러면 잠자는 동안 작업이 사라질 수 있어요.
+        task = asyncio.create_task(swap_to_still())
+        _BG_TASKS.add(task)
+        task.add_done_callback(_BG_TASKS.discard)
 
     @app_commands.command(name="프로필", description="내 악귀 프로필 카드를 봐요. (내전 · 악귀력 · 음성 레벨 · 낚시 · 업적)")
     # ⚠️ 채널 그룹이 "attendance"(=#포켓몬)가 아니라 "profile"이에요.
