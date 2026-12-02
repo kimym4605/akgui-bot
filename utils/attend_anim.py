@@ -56,7 +56,11 @@ CW, CH, GAP = 46, 36, 4
 WEEK = "일월화수목금토"
 
 # 프레임 시간(ms) — GIF는 10ms 단위예요(fish_anim 주석)
-INTRO_MS, DROP_MS, SHAKE_MS, COUNT_MS = 120, 40, 50, 60
+# 🚨 2026-12-03 첫 배포에서 "도장 찍히는 모션이 안 나왔다"(방장). 도장이 0.6초 안에 다 찍혀서,
+#    디스코드가 GIF를 받아 틀기 시작하기 전에 지나가 버렸어요. 그래서 **준비 장면(오늘 칸이
+#    깜빡이고 도장이 위에서 대기)**을 앞에 두고, 떨어지는 것도 느리게 했어요.
+PREP_FRAMES, PREP_MS = 6, 130
+INTRO_MS, DROP_MS, SHAKE_MS, COUNT_MS = 120, 70, 60, 60
 HOLD_MS, MEDAL_MS, MEDAL_HOLD_MS = 1300, 50, 1600
 
 _stamp_cache: Image.Image | None = None
@@ -275,6 +279,17 @@ def render(*, today: date, name: str, streak: int, total: int, coin_gain: int,
     prev = max(streak - 1, 0)
 
     frames.append((_frame(base, info, stamp=None, coin_now=0, streak_now=prev), INTRO_MS))
+    # 준비: 오늘 칸이 금빛으로 깜빡이고, 커다란 도장이 위에서 살짝 흔들리며 대기해요
+    x0, y0, x1, y1 = info["today_cell"]
+    for i in range(PREP_FRAMES):
+        f = _frame(base, info, stamp=(200, -18 + 4 * math.sin(i * 1.3), 0.30 + 0.05 * (i % 2)),
+                   coin_now=0, streak_now=prev)
+        if i % 2 == 0:
+            glow = Image.new("RGBA", (W, H))
+            ImageDraw.Draw(glow).rounded_rectangle((x0 - 4, y0 - 4, x1 + 4, y1 + 4), 9,
+                                                   outline=GOLD + (230,), width=4)
+            f.alpha_composite(glow.filter(ImageFilter.GaussianBlur(2)))
+        frames.append((f, PREP_MS))
     # 도장이 위에서 내려와요(커다랗게 → 칸 크기)
     n = 7
     for i in range(n):

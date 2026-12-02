@@ -477,6 +477,7 @@ async def send_profile_card(interaction: discord.Interaction, target: discord.ab
 
 TIER_BACKFILL_KEY = "attend_tier_backfill_v1"
 _BG_TASKS: set[asyncio.Task] = set()   # 출석 연출 → 멈춘 그림 바꾸기 작업
+ANIM_SWAP_PAD = 5.0                      # 연출 길이 + 이만큼 기다렸다가 멈춘 그림으로 바꿔요
 
 
 class Attendance(commands.Cog):
@@ -687,11 +688,15 @@ class Attendance(commands.Cog):
         embed.set_image(url="attachment://attend.gif")
         msg = await interaction.followup.send(
             embed=embed, files=[coin_file, discord.File(io.BytesIO(gif), filename="attend.gif")], wait=True)
+        log.info("📆 출석 연출 보냄: %s (%dKB, %.1f초, 메달=%s)", interaction.user.id,
+                 len(gif) // 1024, seconds, bool(new_badge))
 
         async def swap_to_still():
             """연출이 끝나면 멈춘 그림으로 바꿔요(모듈 주석: 스크롤할 때마다 다시 찍히지 않게).
             실패해도 GIF가 마지막 장에 멈춰 있으니 그대로 둬요."""
-            await asyncio.sleep(seconds + 1.5)
+            # 🚨 넉넉히 기다려요. 휴대폰은 GIF를 받는 데 몇 초 걸려서, 짧게 두면 틀기도 전에
+            #    멈춘 그림으로 바뀌어요(2026-12-03 "모션이 안 나왔다" — 처음엔 +1.5초였어요).
+            await asyncio.sleep(seconds + ANIM_SWAP_PAD)
             embed.set_image(url="attachment://attend.png")
             try:
                 await msg.edit(embed=embed, attachments=[
