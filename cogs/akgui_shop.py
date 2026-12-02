@@ -68,6 +68,7 @@ from utils.profile_card import (
 from utils.title_store import (
     TITLE_DAYS, TITLE_ICON_EMOJI_PRICE, TITLE_ICON_IMAGE_PRICE, TITLE_PLANS,
 )
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -481,7 +482,7 @@ def looks_like_theme_request(message: discord.Message) -> bool:
 
 class ThemeRequestButton(discord.ui.Button):
     def __init__(self):
-        super().__init__(label="원하는 캐릭터 요청하기", emoji="📮",
+        super().__init__(label="원하는 캐릭터 요청하기", emoji=akg_icon("mail", "📮"),
                          style=discord.ButtonStyle.secondary, row=2)
 
     async def callback(self, interaction: discord.Interaction):
@@ -869,28 +870,28 @@ class ShopView(discord.ui.View):
         except Exception:  # noqa: BLE001
             pass
 
-    @discord.ui.button(label="낚시대 사기", emoji="🎣", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="낚시대 사기", emoji=akg_icon("rod", "🎣"), style=discord.ButtonStyle.success)
     async def buy_rod(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_buy_rod(interaction)
 
-    @discord.ui.button(label="소형 낚시대", emoji="🪝", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="소형 낚시대", emoji=akg_icon("hook", "🪝"), style=discord.ButtonStyle.secondary)
     async def buy_small_rod(self, interaction: discord.Interaction,
                             button: discord.ui.Button):
         await act_buy_rod(interaction, small=True)
 
-    @discord.ui.button(label="미션 리롤", emoji="🎲", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="미션 리롤", emoji=akg_icon("dice", "🎲"), style=discord.ButtonStyle.primary)
     async def reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_reroll(interaction)
 
-    @discord.ui.button(label="출석 보호권", emoji="🧊", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="출석 보호권", emoji=akg_icon("shield", "🧊"), style=discord.ButtonStyle.primary)
     async def protect(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_protect(interaction)
 
-    @discord.ui.button(label="카드 테마", emoji="🎨", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="카드 테마", emoji=akg_icon("palette", "🎨"), style=discord.ButtonStyle.secondary)
     async def theme(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_theme(interaction)
 
-    @discord.ui.button(label="칭호 사러 가기", emoji="🏷️", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="칭호 사러 가기", emoji=akg_icon("tag", "🏷️"), style=discord.ButtonStyle.secondary)
     async def title(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_title(interaction)
 
@@ -929,37 +930,37 @@ class ShopPanelView(discord.ui.View):
                             if CHARACTER_THEMES else f"카드 테마 {COLOR_THEME_PRICE}코인")
         self.title.label = f"칭호 {TITLE_PLANS[10]}코인부터"
 
-    @discord.ui.button(label="낚시대", emoji="🎣", style=discord.ButtonStyle.success,
+    @discord.ui.button(label="낚시대", emoji=akg_icon("rod", "🎣"), style=discord.ButtonStyle.success,
                        custom_id="akgui:shop:rod", row=0)
     async def rod(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_buy_rod(interaction)
 
-    @discord.ui.button(label="소형 낚시대", emoji="🪝", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="소형 낚시대", emoji=akg_icon("hook", "🪝"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:shop:rod_small", row=0)
     async def small_rod(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_buy_rod(interaction, small=True)
 
-    @discord.ui.button(label="미션 리롤", emoji="🎲", style=discord.ButtonStyle.primary,
+    @discord.ui.button(label="미션 리롤", emoji=akg_icon("dice", "🎲"), style=discord.ButtonStyle.primary,
                        custom_id="akgui:shop:reroll", row=1)
     async def reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_reroll(interaction)
 
-    @discord.ui.button(label="출석 보호권", emoji="🧊", style=discord.ButtonStyle.primary,
+    @discord.ui.button(label="출석 보호권", emoji=akg_icon("shield", "🧊"), style=discord.ButtonStyle.primary,
                        custom_id="akgui:shop:protect", row=1)
     async def protect(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_protect(interaction)
 
-    @discord.ui.button(label="카드 테마", emoji="🎨", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="카드 테마", emoji=akg_icon("palette", "🎨"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:shop:theme", row=2)
     async def theme(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_theme(interaction)
 
-    @discord.ui.button(label="칭호", emoji="🏷️", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="칭호", emoji=akg_icon("tag", "🏷️"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:shop:title", row=2)
     async def title(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_title(interaction)
 
-    @discord.ui.button(label="내 코인·보유", emoji="🪙", style=discord.ButtonStyle.primary,
+    @discord.ui.button(label="내 코인·보유", emoji=akg_icon("coin", "🪙"), style=discord.ButtonStyle.primary,
                        custom_id="akgui:shop:mine", row=3)
     async def mine(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_open_shop(interaction)

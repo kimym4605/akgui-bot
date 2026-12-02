@@ -120,6 +120,7 @@ from utils.fish_data import (
     ROD_DURABILITY, ROD_PRICE, SMALL_ROD_DURABILITY, SMALL_ROD_PRICE,
     pieces_of, roll_size,
 )
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -315,13 +316,13 @@ class BuyRodView(discord.ui.View):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.user.id == self.user_id
 
-    @discord.ui.button(label="낚시대 사기", emoji="🎣", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="낚시대 사기", emoji=akg_icon("rod", "🎣"), style=discord.ButtonStyle.success)
     async def buy(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._buy(interaction, small=False)
 
     # ⭐ **코인이 모자란 사람이 막히는 바로 그 자리**에 소형을 같이 띄워요. 상점 진열만
     #    해두면 발견이 안 돼요(리롤권·보호권·테마가 그래서 0건이에요).
-    @discord.ui.button(label="소형 낚시대", emoji="🪝", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="소형 낚시대", emoji=akg_icon("hook", "🪝"), style=discord.ButtonStyle.secondary)
     async def buy_small(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._buy(interaction, small=True)
 
@@ -668,14 +669,14 @@ class CastAgainView(discord.ui.View):
         for size in fish_data.BATCH_SIZES:
             if left > size:
                 btn = discord.ui.Button(
-                    label=f"{size}번 몰아 던지기", emoji="🎣",
+                    label=f"{size}번 몰아 던지기", emoji=akg_icon("rod", "🎣"),
                     style=discord.ButtonStyle.secondary, row=1)
                 btn.callback = self._make_batch(size)
                 self.add_item(btn)
         # 「남은 전부」는 **2판 이상 남았을 때만** — 1판이면 '다시 던지기'와 같아요.
         if left > 1:
             all_btn = discord.ui.Button(
-                label=f"남은 {left}번 전부", emoji="🎣",
+                label=f"남은 {left}번 전부", emoji=akg_icon("rod", "🎣"),
                 style=discord.ButtonStyle.success, row=1)
             all_btn.callback = self._make_batch(0)
             self.add_item(all_btn)
@@ -702,7 +703,7 @@ class CastAgainView(discord.ui.View):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.user.id == self.user_id
 
-    @discord.ui.button(label="다시 던지기", emoji="🎣",
+    @discord.ui.button(label="다시 던지기", emoji=akg_icon("rod", "🎣"),
                        style=discord.ButtonStyle.primary)
     async def again(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self._started:
@@ -1011,7 +1012,7 @@ class FishingView(discord.ui.View):
             "남의 찌예요. `/낚시`로 직접 던져주세요.", ephemeral=True)
         return False
 
-    @discord.ui.button(label="챔질!", emoji="🎣", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="챔질!", emoji=akg_icon("rod", "🎣"), style=discord.ButtonStyle.primary)
     async def strike(self, interaction: discord.Interaction, button: discord.ui.Button):
         """🚨 **판정만 하고 화면은 안 건드려요.**
 
@@ -1369,35 +1370,35 @@ class FishingPanelView(discord.ui.View):
         self.rod.label = f"낚시대 {ROD_PRICE}코인"
         self.small_rod.label = f"소형 낚시대 {SMALL_ROD_PRICE}코인"
 
-    @discord.ui.button(label="던지기", emoji="🎣", style=discord.ButtonStyle.success,
+    @discord.ui.button(label="던지기", emoji=akg_icon("rod", "🎣"), style=discord.ButtonStyle.success,
                        custom_id="akgui:fish:cast", row=0)
     async def cast(self, interaction: discord.Interaction, button: discord.ui.Button):
         # 🚨 edit=False — 위 docstring 참고. True면 이 패널이 사라져요.
         await run_cast(interaction, edit=False, batch=1)
 
-    @discord.ui.button(label="몰아 던지기 (남은 전부)", emoji="🎣",
+    @discord.ui.button(label="몰아 던지기 (남은 전부)", emoji=akg_icon("rod", "🎣"),
                        style=discord.ButtonStyle.primary,
                        custom_id="akgui:fish:cast_all", row=0)
     async def cast_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         # `batch=0`이 "남은 전부"예요(상한과 내구도 중 먼저 바닥나는 쪽까지).
         await run_cast(interaction, edit=False, batch=0)
 
-    @discord.ui.button(label="소형 낚시대", emoji="🪝", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="소형 낚시대", emoji=akg_icon("hook", "🪝"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:fish:rod_small", row=1)
     async def small_rod(self, interaction: discord.Interaction, button: discord.ui.Button):
         await _panel_buy_rod(interaction, small=True)
 
-    @discord.ui.button(label="낚시대", emoji="🎣", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="낚시대", emoji=akg_icon("rod", "🎣"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:fish:rod", row=1)
     async def rod(self, interaction: discord.Interaction, button: discord.ui.Button):
         await _panel_buy_rod(interaction, small=False)
 
-    @discord.ui.button(label="어항", emoji="🪣", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="어항", emoji=akg_icon("bowl", "🪣"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:fish:tank", row=2)
     async def tank(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_tank(interaction)
 
-    @discord.ui.button(label="전부 팔기", emoji="💰", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="전부 팔기", emoji=akg_icon("moneybag", "💰"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:fish:sell", row=2)
     async def sell(self, interaction: discord.Interaction, button: discord.ui.Button):
         await act_sell(interaction)

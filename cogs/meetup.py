@@ -31,6 +31,7 @@ from discord.ext import commands
 from utils import adult_check, meetup_store
 from utils.interaction_ack import ack
 from utils.staff_check import is_staff, staff_role_labels
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger("akgui")
 
@@ -95,7 +96,7 @@ class MeetupRsvpView(discord.ui.View):
 
     # 🚨 custom_id는 **고정**이어야 영속 뷰가 재시작 뒤에도 살아나요.
     #    정모 이름을 여기 넣지 않는 이유는 머리말에 있어요.
-    @discord.ui.button(label="갈래요", emoji="✅", style=discord.ButtonStyle.success,
+    @discord.ui.button(label="갈래요", emoji=akg_icon("check", "✅"), style=discord.ButtonStyle.success,
                        custom_id="akgui:meetup:going", row=0)
     async def going(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._pick(interaction, "going")

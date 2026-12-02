@@ -91,6 +91,7 @@ from utils.card_store import (
 )
 from utils.channel_check import get_allowed_channel_id, restrict_to_channel
 from utils.staff_check import normalize_role_name
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -598,7 +599,7 @@ class GachaButton(
         super().__init__(
             discord.ui.Button(
                 label=label,
-                emoji="🎴",
+                emoji=akg_icon("card", "🎴"),
                 style=discord.ButtonStyle.primary if pulls == 1
                 else discord.ButtonStyle.success,
                 # 1회는 **옛 형식 그대로** 둬요. 새 형식으로 바꾸면 기존에 떠 있는
@@ -674,27 +675,27 @@ class CardPanelView(discord.ui.View):
         self.pull5.label = f"{QUICK_PULLS}연속 {PULL_PRICE * QUICK_PULLS}코인"
         self.fuse1.label = f"합성 (중복 {FUSE_N}장)"
 
-    @discord.ui.button(label="1뽑기", emoji="🎴", style=discord.ButtonStyle.success,
+    @discord.ui.button(label="1뽑기", emoji=akg_icon("card", "🎴"), style=discord.ButtonStyle.success,
                        custom_id="akgui:card:pull1", row=0)
     async def pull1(self, interaction: discord.Interaction, button: discord.ui.Button):
         public = _is_card_channel(interaction)
         await interaction.response.defer(ephemeral=not public)
         await do_pull(interaction, pulls=1, ephemeral=not public)
 
-    @discord.ui.button(label="연속뽑기", emoji="🎴", style=discord.ButtonStyle.primary,
+    @discord.ui.button(label="연속뽑기", emoji=akg_icon("card", "🎴"), style=discord.ButtonStyle.primary,
                        custom_id="akgui:card:pull5", row=0)
     async def pull5(self, interaction: discord.Interaction, button: discord.ui.Button):
         public = _is_card_channel(interaction)
         await interaction.response.defer(ephemeral=not public)
         await do_pull(interaction, pulls=QUICK_PULLS, ephemeral=not public)
 
-    @discord.ui.button(label="합성", emoji="⚒️", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="합성", emoji=akg_icon("forge", "⚒️"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:card:fuse1", row=1)
     async def fuse1(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True)
         await do_fuse(interaction, times=1)
 
-    @discord.ui.button(label="몰아 합성 (중복 전부)", emoji="⚒️",
+    @discord.ui.button(label="몰아 합성 (중복 전부)", emoji=akg_icon("forge", "⚒️"),
                        style=discord.ButtonStyle.secondary,
                        custom_id="akgui:card:fuse_all", row=1)
     async def fuse_all(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -703,7 +704,7 @@ class CardPanelView(discord.ui.View):
         await interaction.response.defer(ephemeral=True)
         await do_fuse(interaction, times=0)
 
-    @discord.ui.button(label="내 도감", emoji="📖", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="내 도감", emoji=akg_icon("dex", "📖"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:card:dex", row=2)
     async def dex(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True)
@@ -807,7 +808,7 @@ class GradeButton(discord.ui.Button):
 
 class BackButton(discord.ui.Button):
     def __init__(self):
-        super().__init__(label="전체 진행도", emoji="📖", style=discord.ButtonStyle.primary)
+        super().__init__(label="전체 진행도", emoji=akg_icon("dex", "📖"), style=discord.ButtonStyle.primary)
 
     async def callback(self, interaction: discord.Interaction):
         await self.view.show_overview(interaction)  # type: ignore[attr-defined]

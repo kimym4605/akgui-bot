@@ -28,6 +28,7 @@ from discord.ext import commands
 from utils import coin_wallet, cosmetic_store, custom_theme_store
 from utils.interaction_ack import ack
 from utils.profile_card import CUSTOM_THEME_KEY, CUSTOM_THEME_PRICE
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -86,7 +87,7 @@ class ReviewButton(
         approve = action == "approve"
         super().__init__(discord.ui.Button(
             label="승인" if approve else "거절",
-            emoji="✅" if approve else "❌",
+            emoji=akg_icon("check", "✅") if approve else "❌",
             style=discord.ButtonStyle.success if approve else discord.ButtonStyle.danger,
             custom_id=f"akgui:ctheme:{action}:{user_id}",
         ))

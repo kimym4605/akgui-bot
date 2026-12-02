@@ -28,6 +28,7 @@ from utils.interaction_ack import ack
 from utils.title_store import (
     TITLE_DAYS, TITLE_ICON_EMOJI_PRICE, TITLE_ICON_IMAGE_PRICE, TITLE_PLANS, TITLE_PRICE,
 )
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -130,7 +131,7 @@ class IconReviewButton(
         approve = action == "approve"
         super().__init__(discord.ui.Button(
             label="승인" if approve else "거절",
-            emoji="✅" if approve else "❌",
+            emoji=akg_icon("check", "✅") if approve else "❌",
             style=discord.ButtonStyle.success if approve else discord.ButtonStyle.danger,
             custom_id=f"akgui:ticon:{action}:{user_id}",
         ))

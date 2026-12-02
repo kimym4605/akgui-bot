@@ -49,6 +49,7 @@ from utils import (
     settings_store,
 )
 from utils.interaction_ack import ack
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -314,7 +315,7 @@ class GuessModal(discord.ui.Modal):
 
 class GuessButton(discord.ui.Button):
     def __init__(self):
-        super().__init__(label="정답 입력", emoji="✏️", style=discord.ButtonStyle.primary)
+        super().__init__(label="정답 입력", emoji=akg_icon("pencil", "✏️"), style=discord.ButtonStyle.primary)
 
     async def callback(self, interaction: discord.Interaction):
         # 🚨 ack 없이 **바로** 입력창이에요. 입력창은 첫 응답으로만 띄울 수 있어요.
@@ -367,7 +368,7 @@ class PracticeView(discord.ui.View):
         super().__init__(timeout=VIEW_TIMEOUT)
         self.cog, self.uid, self.kind = cog, uid, kind
 
-    @discord.ui.button(label="연습 문제", emoji="🔁", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="연습 문제", emoji=akg_icon("repeat", "🔁"), style=discord.ButtonStyle.secondary)
     async def again(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await ack(interaction):        # 화면을 그대로 두고 받아요 → edit_original_response
             return
@@ -404,22 +405,22 @@ class BalodlePanelView(discord.ui.View):
     async def open_agent(self, interaction: discord.Interaction, button: discord.ui.Button):
         await open_problem(interaction, "agent")
 
-    @discord.ui.button(label="스킬", emoji="✨", style=discord.ButtonStyle.primary,
+    @discord.ui.button(label="스킬", emoji=akg_icon("sparkle", "✨"), style=discord.ButtonStyle.primary,
                        custom_id="akgui:balodle:open:ability", row=0)
     async def open_ability(self, interaction: discord.Interaction, button: discord.ui.Button):
         await open_problem(interaction, "ability")
 
-    @discord.ui.button(label="맵", emoji="🗺️", style=discord.ButtonStyle.primary,
+    @discord.ui.button(label="맵", emoji=akg_icon("map", "🗺️"), style=discord.ButtonStyle.primary,
                        custom_id="akgui:balodle:open:map", row=0)
     async def open_map(self, interaction: discord.Interaction, button: discord.ui.Button):
         await open_problem(interaction, "map")
 
-    @discord.ui.button(label="내 기록", emoji="📊", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="내 기록", emoji=akg_icon("stats", "📊"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:balodle:stats", row=0)
     async def stats(self, interaction: discord.Interaction, button: discord.ui.Button):
         await show_stats(interaction)
 
-    @discord.ui.button(label="알림", emoji="🔔", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="알림", emoji=akg_icon("bell", "🔔"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:balodle:notify", row=0)
     async def notify(self, interaction: discord.Interaction, button: discord.ui.Button):
         await toggle_notify(interaction)

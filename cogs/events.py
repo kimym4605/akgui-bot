@@ -62,6 +62,7 @@ from discord.ext import commands, tasks
 
 from utils import event_store, when_parser
 from utils.channel_check import get_allowed_channel_id, restrict_to_channel
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -201,7 +202,7 @@ class RsvpView(discord.ui.View):
 
         await self._refresh(interaction, doc)
 
-    @discord.ui.button(label="간다", emoji="✅", style=discord.ButtonStyle.success,
+    @discord.ui.button(label="간다", emoji=akg_icon("check", "✅"), style=discord.ButtonStyle.success,
                        custom_id="akgui:event:going")
     async def going(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._rsvp(interaction, True)

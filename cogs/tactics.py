@@ -56,6 +56,7 @@ from discord.ext import commands
 from utils import henrik_api, riot_account_store, settings_store, tactics, tactics_match, tactics_render
 from utils.interaction_ack import ack
 from utils.tactics_live import Hub
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -387,7 +388,7 @@ class TacticsPanelView(discord.ui.View):
             return
         await getattr(cog, name)(interaction)
 
-    @discord.ui.button(label="새 작전판", emoji="🗺️", style=discord.ButtonStyle.primary, custom_id="akgui:tac:new")
+    @discord.ui.button(label="새 작전판", emoji=akg_icon("map", "🗺️"), style=discord.ButtonStyle.primary, custom_id="akgui:tac:new")
     async def new(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._open(interaction, "show_new")
 

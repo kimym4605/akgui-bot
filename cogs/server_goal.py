@@ -29,6 +29,7 @@ from discord.ext import commands, tasks
 from utils import coin_wallet, settings_store
 from utils import server_goal as sg
 from utils.interaction_ack import ack
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -91,7 +92,7 @@ class GoalPanelView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="내 기여", emoji="📊", style=discord.ButtonStyle.secondary,
+    @discord.ui.button(label="내 기여", emoji=akg_icon("stats", "📊"), style=discord.ButtonStyle.secondary,
                        custom_id="akgui:goal:me")
     async def me(self, interaction: discord.Interaction, button: discord.ui.Button):
         await show_mine(interaction)

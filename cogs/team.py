@@ -65,6 +65,7 @@ from utils import (
 )
 from utils.interaction_ack import ack
 from utils.staff_check import restrict_to_staff
+from utils.custom_emoji import akg_icon
 
 log = logging.getLogger(__name__)
 
@@ -575,7 +576,7 @@ class ManualAdjustView(discord.ui.View):
         self.add_item(self._a_select)
         self.add_item(self._b_select)
 
-    @discord.ui.button(label="적용", emoji="✅", style=discord.ButtonStyle.success, row=2)
+    @discord.ui.button(label="적용", emoji=akg_icon("check", "✅"), style=discord.ButtonStyle.success, row=2)
     async def apply(self, interaction: discord.Interaction, button: discord.ui.Button):
         # 🚨 본 메시지를 고치는 `_edit_main`이 먼저 있어서, 그게 밀리면(채널 편집 한도·
         # 네트워크) 3초 토큰이 먼저 죽어요. **편성은 바뀌었는데 화면만 안 뜨는** 꼴이라
@@ -724,7 +725,7 @@ class CaptainPickView(discord.ui.View):
         session.save()
         await _edit_main(self._message, session)
 
-    @discord.ui.button(label="적용", emoji="✅", style=discord.ButtonStyle.success, row=2)
+    @discord.ui.button(label="적용", emoji=akg_icon("check", "✅"), style=discord.ButtonStyle.success, row=2)
     async def apply(self, interaction: discord.Interaction, button: discord.ui.Button):
         # 🚨 `_apply`가 본 메시지를 먼저 고쳐요(`_edit_main`). 그 왕복이 3초를 넘기면
         # **팀장은 정해졌는데 화면만 안 뜨는** 꼴이 돼요. 그래서 맨 앞에서 받아둬요.
@@ -759,7 +760,7 @@ class CaptainPickView(discord.ui.View):
             content="👑 팀장을 정했어요 — " + " · ".join(named), view=None
         )
 
-    @discord.ui.button(label="무작위로 뽑기", emoji="🎲", style=discord.ButtonStyle.primary, row=2)
+    @discord.ui.button(label="무작위로 뽑기", emoji=akg_icon("dice", "🎲"), style=discord.ButtonStyle.primary, row=2)
     async def roll(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await ack(interaction):
             return
@@ -781,7 +782,7 @@ class CaptainPickView(discord.ui.View):
             view=None,
         )
 
-    @discord.ui.button(label="팀장 해제", emoji="👑", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="팀장 해제", emoji=akg_icon("crown", "👑"), style=discord.ButtonStyle.secondary, row=3)
     async def clear(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await ack(interaction):
             return
@@ -838,7 +839,7 @@ class MapPickView(discord.ui.View):
             f"🗺️ 맵을 **{name}**으로 정했어요. 승리 버튼을 누르면 이 맵으로 기록돼요.",
         )
 
-    @discord.ui.button(label="맵 지우기", emoji="🗺️", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="맵 지우기", emoji=akg_icon("map", "🗺️"), style=discord.ButtonStyle.secondary, row=1)
     async def clear(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._set_map(interaction, None, "🗺️ 맵을 비웠어요.")
 
@@ -1052,7 +1053,7 @@ class TeamSplitView(discord.ui.View):
         await interaction.response.edit_message(embed=session.embed())
 
     @discord.ui.button(
-        label="완전 랜덤", emoji="🎲", style=discord.ButtonStyle.secondary,
+        label="완전 랜덤", emoji=akg_icon("dice", "🎲"), style=discord.ButtonStyle.secondary,
         custom_id="akgui:team:random",
     )
     async def pure_random(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1090,7 +1091,7 @@ class TeamSplitView(discord.ui.View):
         )
 
     @discord.ui.button(
-        label="팀장", emoji="👑", style=discord.ButtonStyle.secondary,
+        label="팀장", emoji=akg_icon("crown", "👑"), style=discord.ButtonStyle.secondary,
         custom_id="akgui:team:captain",
     )
     async def pick_captains(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1114,7 +1115,7 @@ class TeamSplitView(discord.ui.View):
         )
 
     @discord.ui.button(
-        label="맵", emoji="🗺️", style=discord.ButtonStyle.secondary,
+        label="맵", emoji=akg_icon("map", "🗺️"), style=discord.ButtonStyle.secondary,
         custom_id="akgui:team:map",
     )
     async def pick_map(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1138,7 +1139,7 @@ class TeamSplitView(discord.ui.View):
     # 결과를 보고하면 팀 편성을 더 못 바꾸게 막아요. 이미 끝난 경기의 명단이 바뀌면
     # 기록과 화면이 어긋나거든요.
     @discord.ui.button(
-        label="베팅", emoji="🎲", style=discord.ButtonStyle.secondary, row=1,
+        label="베팅", emoji=akg_icon("dice", "🎲"), style=discord.ButtonStyle.secondary, row=1,
         custom_id="akgui:team:bet",
     )
     async def bet(self, interaction: discord.Interaction, button: discord.ui.Button):
