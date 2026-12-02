@@ -42,28 +42,44 @@ for _, _, key in attend_tier.TIERS:
 
 
 # ---- 가짜 디스코드 ----
+_next_id = [100]
+
+
 class FakeRole:
     def __init__(self, name, position):
         self.name, self.position = name, position
+        _next_id[0] += 1
+        self.id = _next_id[0]
+
+    def is_default(self):
+        return self.name == "@everyone"
 
     async def edit(self, position=None, reason=None):
-        self.position = position
+        raise AssertionError("role.edit(position=…)는 쓰면 안 돼요 (12/3 사고)")
 
 
 class FakeGuild:
-    def __init__(self, names):
+    def __init__(self, names, positions=None):
+        """names는 **아래에서 위** 순서. positions로 같은 위치 값(디스코드에 실제로 있음)을 흉내내요."""
         self.id = 1
-        self.roles = [FakeRole(n, i) for i, n in enumerate(names)]
+        self.roles = [FakeRole(n, positions[i] if positions else i) for i, n in enumerate(names)]
         self.features = ["ROLE_ICONS"]
         self.created = []
         self.me = type("Me", (), {"top_role": FakeRole("봇", 99)})()
 
     async def create_role(self, **kw):
-        role = FakeRole(kw["name"], 0)
+        role = FakeRole(kw["name"], 1)
         role.icon_given = "display_icon" in kw
         self.roles.append(role)
         self.created.append(role)
         return role
+
+    async def edit_role_positions(self, mapping, reason=None):
+        for r, p in mapping.items():
+            r.position = p
+
+    def top_down(self):
+        return [r.name for r in sorted(self.roles, key=lambda r: (-r.position, r.id))]
 
 
 class FakeMember:
@@ -91,9 +107,9 @@ check("6일이면 아무것도 안 붙음", asyncio.run(attend_tier.sync_role(m,
 got = asyncio.run(attend_tier.sync_role(m, 7))
 check("7일이면 첫 메달을 붙이고 이름을 돌려줌", got == "📆 출석 7일", str(got))
 check("없던 역할을 아이콘과 함께 만듦", len(g.created) == 1 and g.created[0].icon_given)
-anchor = max(r.position for r in g.roles if r.name in ("타격대", "감시자"))
-check("포지션 역할 바로 위로 옮김", g.created[0].position == anchor + 1,
-      f"{g.created[0].position} vs {anchor + 1}")
+order = g.top_down()
+check("포지션 역할(가장 위) 바로 위로 옮김",
+      order.index("📆 출석 7일") + 1 == order.index("감시자"), str(order))
 check("같은 단계면 다시 붙이지 않음(None)", asyncio.run(attend_tier.sync_role(m, 8)) is None)
 check("역할을 또 만들지 않음", len(g.created) == 1)
 got = asyncio.run(attend_tier.sync_role(m, 30))
@@ -105,6 +121,21 @@ m2 = FakeMember(g, names=["📆 출석 7일", "📆 출석 30일"])   # 실패�
 asyncio.run(attend_tier.sync_role(m2, 40))
 check("두 개 달려 있으면 맞는 하나만 남김",
       [r.name for r in m2.roles if r.name in attend_tier.ROLE_NAMES] == ["📆 출석 30일"])
+
+print("3) 12/3 사고 재현: 같은 위치 값이 섞여 있어도 다른 역할 순서는 그대로")
+names = ["@everyone", "곤듀", "발로들 알림", "😈 악귀", "초월자 3", "불멸 1", "불멸 2", "불멸 3",
+         "레디언트", "감시자", "전략가", "척후대", "타격대", "잼민이"]
+pos = [0, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]        # 맨 아래 둘이 같은 위치(1)
+g = FakeGuild(names, pos)
+before = g.top_down()
+m = FakeMember(g)
+asyncio.run(attend_tier.sync_role(m, 100))
+after = g.top_down()
+check("메달은 타격대 바로 위", after.index("📆 출석 100일") + 1 == after.index("타격대"), str(after))
+check("메달을 뺀 나머지 순서는 전과 똑같다",
+      [n for n in after if n != "📆 출석 100일"] == before, str(after))
+check("위치 값이 겹치지 않게 정리됨",
+      len({r.position for r in g.roles}) == len(g.roles), str(sorted(r.position for r in g.roles)))
 
 print()
 if failures:

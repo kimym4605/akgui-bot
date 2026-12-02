@@ -85,17 +85,34 @@ async def _get_or_create(guild: discord.Guild, name: str, key: str) -> discord.R
         kwargs.pop("display_icon", None)
         role = await guild.create_role(**kwargs)
 
-    # 포지션 역할 바로 위로 올려요(위 모듈 주석). 봇 역할보다 위로는 못 가요.
-    anchors = [r for r in guild.roles if r.name in POSITION_OPTION_SET]
-    if anchors:
-        target = max(r.position for r in anchors) + 1
-        if target < guild.me.top_role.position:
-            try:
-                await role.edit(position=target, reason="출석 배지가 이름 옆에 보이도록")
-            except discord.HTTPException:
-                log.warning("📆 출석 배지 역할 위치 조정 실패 (%s)", name, exc_info=True)
+    try:
+        await _place_above_positions(guild, role)
+    except discord.HTTPException:
+        log.warning("📆 출석 배지 역할 위치 조정 실패 (%s)", name, exc_info=True)
     log.info("📆 출석 배지 역할을 만들었어요: %s", name)
     return role
+
+
+async def _place_above_positions(guild: discord.Guild, role: discord.Role) -> None:
+    """`role`을 포지션 역할(가장 위의 것) 바로 위로 옮겨요.
+
+    🚨 **`role.edit(position=…)`을 쓰지 마세요.** 2026-12-03 첫 배포 때 그렇게 했다가
+    메달은 맨 아래에 남고 **랭크 역할(레디언트·불멸·초월자)이 포지션 역할 사이로 섞였어요**
+    (같은 위치 값을 가진 역할이 여럿이라 discord.py가 계산한 순서가 틀어짐). 그래서 봇이 옮길 수
+    있는 역할 **전부의 순서를 빠짐없이** 정해서 한 번에 보내요(CLAUDE.md의 벌크 PATCH 규칙).
+    """
+    me_top = guild.me.top_role.position
+    order = [r for r in sorted(guild.roles, key=lambda r: (-r.position, r.id))
+             if not r.is_default() and r.position < me_top and r.id != role.id]
+    anchor = next((i for i, r in enumerate(order) if r.name in POSITION_OPTION_SET), None)
+    if anchor is None:
+        return
+    order.insert(anchor, role)            # 위에서 아래 순서라 '앞'이 '위'예요
+    n = len(order)
+    if n >= me_top:
+        return                            # 봇 역할보다 위로 밀어 올리게 되면 하지 않아요
+    await guild.edit_role_positions({r: n - i for i, r in enumerate(order)},
+                                    reason="출석 배지가 이름 옆에 보이도록")
 
 
 async def sync_role(member: discord.Member, total: int) -> str | None:
