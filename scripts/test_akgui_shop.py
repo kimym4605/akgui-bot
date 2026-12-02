@@ -51,6 +51,11 @@ class FakeMissions:
 
     def _matches(self, flt):
         for key, value in flt.items():
+            if isinstance(value, dict) and "$ne" in value:   # 배열 필드면 "포함 안 함"
+                have = self.doc.get(key)
+                if (value["$ne"] in have) if isinstance(have, list) else have == value["$ne"]:
+                    return False
+                continue
             if self.doc.get(key) != value:
                 return False
         return True
@@ -61,10 +66,22 @@ class FakeMissions:
         res = Res()
         if self.doc is None or not self._matches(flt):
             return res
+        def slot(path):   # "seen.attend_check" 같은 점 경로를 진짜 Mongo처럼 풀어요
+            *parents, last = path.split(".")
+            d = self.doc
+            for p in parents:
+                d = d.setdefault(p, {})
+            return d, last
         for key, value in (update.get("$set") or {}).items():
-            self.doc[key] = value
+            d, k = slot(key)
+            d[k] = value
         for key, value in (update.get("$inc") or {}).items():
-            self.doc[key] = int(self.doc.get(key) or 0) + value
+            d, k = slot(key)
+            d[k] = int(d.get(k) or 0) + value
+        for key, value in (update.get("$addToSet") or {}).items():
+            d, k = slot(key)
+            if value not in d.setdefault(k, []):
+                d[k].append(value)
         res.modified_count = 1
         return res
 
@@ -149,6 +166,53 @@ check("첫 번째는 성공", first[0] is not None, str(first))
 # 이미 교체돼서 그 키는 picks에 없어요 → not_assigned로 막혀요(코인 이중 차감 방지).
 check("같은 미션을 다시 리롤하면 막힌다",
       asyncio.run(mission_store.reroll(1, VALORANT_KEYS[0]))[1] == "not_assigned")
+
+print("4-b) 오늘 이미 한 행동은 리롤로 이어받는다 (12/1 제보: 출석 뒤 리롤로 '출석하기')")
+# 배정 안 된 서버 미션 행동은 seen에 적힌다
+others = [k for k in SERVER_KEYS if k not in LINKED_PICKS]
+one_shot = next(k for k in others if MISSIONS[k]["target"] == 1)
+multi = next((k for k in others if MISSIONS[k]["target"] > 1), None)
+fake = install(doc_with(LINKED_PICKS))
+check("배정 안 된 미션 진행은 코인 없음(False)",
+      asyncio.run(mission_store.progress(1, one_shot)) is False)
+check("대신 seen에 적힌다", fake.doc.get("seen", {}).get(one_shot) == 1, str(fake.doc.get("seen")))
+asyncio.run(mission_store.progress(1, VALORANT_KEYS[3]))
+check("발로 미션은 seen에 안 적는다(리롤 후보가 아님)",
+      VALORANT_KEYS[3] not in fake.doc.get("seen", {}), str(fake.doc.get("seen")))
+
+# 목표를 이미 채운 미션이 나오면 리롤과 동시에 완료
+orig_choice = mission_store.random.choice
+try:
+    mission_store.random.choice = lambda seq: one_shot if one_shot in seq else seq[0]
+    fake = install(doc_with(LINKED_PICKS))
+    fake.doc["seen"] = {one_shot: 1}
+    new_key, reason = asyncio.run(mission_store.reroll(1, VALORANT_KEYS[0]))
+    check("이어받을 미션으로 교체", new_key == one_shot, f"{new_key} {reason}")
+    check("바로 done에 들어간다", one_shot in fake.doc["done"], str(fake.doc["done"]))
+    check("totalDone +1", fake.doc.get("totalDone") == 1, str(fake.doc.get("totalDone")))
+    check("is_done이 True", asyncio.run(mission_store.is_done(1, one_shot)) is True)
+    check("다시 진행해도 코인 두 번 없음", asyncio.run(mission_store.progress(1, one_shot)) is False)
+
+    # 목표에 못 미치면 진행도만 이어받는다
+    if multi:
+        mission_store.random.choice = lambda seq: multi if multi in seq else seq[0]
+        fake = install(doc_with(LINKED_PICKS))
+        fake.doc["seen"] = {multi: MISSIONS[multi]["target"] - 1}
+        asyncio.run(mission_store.reroll(1, VALORANT_KEYS[0]))
+        check("모자라면 진행도만 이어받음",
+              fake.doc["progress"].get(multi) == MISSIONS[multi]["target"] - 1
+              and multi not in fake.doc["done"], str(fake.doc))
+        check("남은 1번 하면 그때 완료(True)", asyncio.run(mission_store.progress(1, multi, 1)) is True)
+
+    # 한 적 없는 미션이면 예전처럼 0부터
+    mission_store.random.choice = lambda seq: one_shot if one_shot in seq else seq[0]
+    fake = install(doc_with(LINKED_PICKS))
+    asyncio.run(mission_store.reroll(1, VALORANT_KEYS[0]))
+    check("한 적 없으면 0부터, 완료 아님",
+          one_shot not in fake.doc["done"] and one_shot not in fake.doc["progress"], str(fake.doc))
+    check("is_done이 False", asyncio.run(mission_store.is_done(1, one_shot)) is False)
+finally:
+    mission_store.random.choice = orig_choice
 
 print("5) 남은 리롤 횟수 계산")
 install(doc_with(LINKED_PICKS))

@@ -513,7 +513,14 @@ def _progress_sync(user_id, key: str, amount: int = 1) -> bool:
     if doc is None or doc.get("date") != today_iso():
         return False                      # 오늘 미션을 아직 안 받은 사람
     if key not in doc.get("picks", []):
-        return False                      # 오늘 배정되지 않은 미션
+        # 오늘 배정되지 않은 미션. 코인은 안 주지만 **한 일은 `seen`에 적어 둬요** —
+        # 🎲 리롤로 이 미션이 나오면 이어받아요(`_reroll_sync`). 안 그러면 출석을 먼저 하고
+        # 리롤로 '출석하기'를 받은 사람이 하루 한 번뿐인 행동을 다시 할 수 없어 못 깨요
+        # (2026-12-01 #봇에게-질문 제보). 리롤 후보인 서버 미션만 적어요.
+        if key in SERVER_KEYS:
+            _missions.update_one({"_id": uid, "date": doc.get("date")},
+                                 {"$inc": {f"seen.{key}": amount}})
+        return False
     if key in doc.get("done", []):
         return False                      # 이미 깬 미션
 
@@ -600,14 +607,22 @@ def _reroll_sync(user_id, key: str, adult: bool = False) -> tuple[str | None, st
     # 바뀐 미션의 진행도는 지워요. 안 그러면 "방 만들기 1/1"이 엉뚱한 미션에 남아있어요.
     progress = {k: v for k, v in (doc.get("progress") or {}).items() if k != key}
 
+    # 📥 오늘 이미 한 만큼은 이어받아요(`seen`, `_progress_sync` 주석). 목표를 이미 채웠으면
+    #    **여기서 바로 완료**로 적어요 — 코인은 호출부가 `is_done`으로 확인하고 줘요.
+    seen = int((doc.get("seen") or {}).get(new_key) or 0)
+    update = {"$set": {"picks": new_picks, "progress": progress}, "$inc": {"rerolls": 1}}
+    if seen > 0:
+        progress[new_key] = seen
+        if seen >= MISSIONS[new_key]["target"]:
+            # $addToSet이라 그 찰나에 다른 미션이 완료돼도 그 기록을 덮지 않아요.
+            update["$addToSet"] = {"done": new_key}
+            update["$inc"]["totalDone"] = 1
+
     # ⚠️ 필터에 **읽어온 picks를 그대로** 넣어요(낙관적 동시성). 그 사이 다른 리롤이
     #    먼저 들어갔으면 picks가 달라서 이 update가 안 맞고, 코인만 두 번 빠지는 걸 막아요.
     #    `rerolls`는 필드가 없을 수도 있어서 필터 조건으로 쓰면 안 돼요(`{"rerolls": 0}`은
     #    필드가 없는 문서를 못 잡아요).
-    res = _missions.update_one(
-        {"_id": uid, "date": today, "picks": picks},
-        {"$set": {"picks": new_picks, "progress": progress}, "$inc": {"rerolls": 1}},
-    )
+    res = _missions.update_one({"_id": uid, "date": today, "picks": picks}, update)
     if res.modified_count != 1:
         return None, "race"
     return new_key, ""
@@ -668,3 +683,13 @@ async def reroll(user_id, key: str, adult: bool = False) -> tuple[str | None, st
 
 async def rerolls_left(user_id) -> int:
     return await asyncio.to_thread(_rerolls_left_sync, user_id)
+
+
+def _is_done_sync(user_id, key: str) -> bool:
+    doc = _missions.find_one({"_id": str(user_id)}, {"done": 1, "date": 1})
+    return bool(doc) and doc.get("date") == today_iso() and key in (doc.get("done") or [])
+
+
+async def is_done(user_id, key: str) -> bool:
+    """오늘 그 미션을 이미 깼는지. 🎲 리롤 직후 '이어받아서 바로 완료'를 확인할 때 써요."""
+    return await asyncio.to_thread(_is_done_sync, user_id, key)

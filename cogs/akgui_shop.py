@@ -287,6 +287,21 @@ class RerollView(discord.ui.View):
             )
             return
 
+        # 📥 오늘 이미 한 행동이면 리롤과 동시에 완료돼요(`mission_store._reroll_sync`).
+        #    완료 표시는 리롤 update 한 번에서만 생기니 여기서 주는 코인도 한 번뿐이에요.
+        done_line = ""
+        try:
+            if await mission_store.is_done(interaction.user.id, new_key):
+                from cogs import mission   # 순환 import를 피하려고 여기서 불러요
+                reward = mission_store.reward_of(new_key)
+                await coin_wallet.add(interaction.user.id, reward, reason=f"미션:{new_key}")
+                done_line = (f"\n✅ 오늘 이미 한 거라 **바로 완료!** 악귀코인 **+{reward}개**"
+                             f"{await mission.pay_full_clear(interaction.user.id)}")
+                log.info("🎲 리롤 즉시 완료: %s / %s (+%d코인)", interaction.user.id, new_key, reward)
+        except Exception:  # noqa: BLE001 — 지급 실패로 리롤 안내까지 막히면 안 돼요
+            log.warning("리롤 즉시 완료 처리 실패 (user=%s key=%s)",
+                        interaction.user.id, new_key, exc_info=True)
+
         balance = await coin_wallet.get_balance(interaction.user.id)
         left = await mission_store.rerolls_left(interaction.user.id)
         await interaction.edit_original_response(
@@ -295,7 +310,8 @@ class RerollView(discord.ui.View):
                 f"**{MISSIONS[new_key]['title']}**"
                 f"({mission_store.rarity_of(new_key)['emoji']} "
                 f"{mission_store.reward_of(new_key)}코인) 으로 바꿨어요!\n"
-                f"　└ {MISSIONS[new_key]['desc']}\n"
+                f"　└ {MISSIONS[new_key]['desc']}"
+                f"{done_line}\n"
                 f"사용한 코인 **{REROLL_PRICE}개** (남은 코인 {balance}개) · 오늘 남은 리롤 {left}회"
             ),
             embed=None, view=None,
