@@ -9,8 +9,8 @@ from discord.ext import commands
 from cogs import mission
 from utils import profile_card, profile_service, stat_art
 from utils.channel_check import channel_key, restrict_to_channel
-from utils import attend_service
-from utils.settings_store import set_setting
+from utils import attend_service, attend_tier
+from utils.settings_store import get_setting, set_setting
 
 log = logging.getLogger(__name__)
 
@@ -473,9 +473,40 @@ async def send_profile_card(interaction: discord.Interaction, target: discord.ab
         await interaction.followup.send(content=content, file=file, view=view)
 
 
+TIER_BACKFILL_KEY = "attend_tier_backfill_v1"
+
+
 class Attendance(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._tier_backfill_started = False
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        """📆 출석 배지 소급 (한 번만). 배지가 생기기 전에 이미 7일 넘게 출석한 사람들에게 달아줘요.
+
+        다음 출석 때도 어차피 붙지만, 그러면 오래 다닌 사람일수록 하루씩 늦게 보여요.
+        on_ready는 재접속 때마다 다시 불려서 메모리 표시 + 설정값 두 겹으로 막아요."""
+        if self._tier_backfill_started or get_setting(TIER_BACKFILL_KEY):
+            return
+        self._tier_backfill_started = True
+        done = 0
+        try:
+            totals = (await attend_service.rankings(limit=100000))["total"]
+            for guild in self.bot.guilds:
+                for uid, total in totals:
+                    if attend_tier.tier_for(total) is None:
+                        continue
+                    member = guild.get_member(int(uid))
+                    if member is None:
+                        continue
+                    if await attend_tier.sync_role(member, total):
+                        done += 1
+            set_setting(TIER_BACKFILL_KEY, True)
+            log.info("📆 출석 배지 소급 완료: %d명", done)
+        except Exception:  # noqa: BLE001 — 다음 재시작 때 다시 해요
+            self._tier_backfill_started = False
+            log.warning("📆 출석 배지 소급 실패 (%d명까지 됨)", done, exc_info=True)
 
     @app_commands.command(name="출석순위", description="연속 출석·누적 출석 순위를 봐요.")
     @restrict_to_channel("attend")
@@ -521,6 +552,9 @@ class Attendance(commands.Cog):
                 value=f"{names}\n-# `/악귀상점`의 출석 보호권으로 되살릴 수 있어요.",
                 inline=False,
             )
+        steps = " → ".join(f"{d}일" for d, _, _ in attend_tier.TIERS)
+        embed.add_field(name="📆 출석 메달",
+                        value=f"누적 {steps}마다 이름 옆 메달이 한 단계씩 올라가요.", inline=False)
         # 멘션 글씨는 보이되 핑은 안 쏴요 (순위표가 사람들을 호출하면 시끄러워요).
         extra = {"file": board_file} if board_file is not None else {}
         await interaction.followup.send(embed=embed, allowed_mentions=discord.AllowedMentions.none(), **extra)
@@ -555,8 +589,20 @@ class Attendance(commands.Cog):
             interaction.user.id, "attend_check", interaction, interaction.user
         )
 
+        # 📆 출석 배지 (2026-12-03). 누적 일수에 맞는 메달 역할로 맞춰요.
+        # ⚠️ 역할 때문에 출석 응답이 깨지면 안 돼요. 통째로 감싸요.
+        total = int(info.get("attendance") or 0)
+        new_badge = None
+        if isinstance(interaction.user, discord.Member):
+            try:
+                new_badge = await attend_tier.sync_role(interaction.user, total)
+            except Exception:  # noqa: BLE001
+                log.warning("📆 출석 배지 동기화 실패 (user=%s)", interaction.user.id, exc_info=True)
+
         streak = info["streak"]
         lines = [f"획득 악귀코인: **+{info['coinGain']}개**"]
+        if new_badge:
+            lines.insert(0, f"🏅 **출석 배지 업그레이드!** 이름 옆 메달이 **{new_badge}**(으)로 바뀌었어요")
         # 보너스가 붙었으면 **왜 더 받았는지** 한 줄로 보여줘요. 숫자만 바뀌면 왜 늘었는지 몰라요.
         if info.get("streakBonus"):
             lines.append(f"　└ 🔥 연속 {streak}일 보너스 **+{info['streakBonus']}**")
@@ -583,6 +629,9 @@ class Attendance(commands.Cog):
             if next_tier:
                 tail += f" · {next_tier - streak}일 더 가면 매일 받는 코인이 올라요"
             lines.append(tail)
+        nxt = attend_tier.next_tier(total)
+        if nxt:
+            lines.append(f"-# 📆 누적 {total}일 · 다음 메달 **{nxt[1]}**까지 {nxt[0] - total}일")
 
         embed = discord.Embed(
             title="✅ 출석 완료!",
