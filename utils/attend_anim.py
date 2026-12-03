@@ -1,4 +1,4 @@
-"""📆 출석 도장 연출 — `/출석` 하면 달력 오늘 칸에 악귀 도장이 '쾅' 찍히는 GIF.
+"""📆 출석 도장 연출 — `/출석` 하면 달력 오늘 칸에 **악귀코인**이 '쾅' 찍히는 GIF(12/3 빨간 도장 → 코인).
 
 ## 왜 (2026-12-03, 방장 요청 "출석을 찍은 모션")
 
@@ -67,18 +67,30 @@ _stamp_cache: Image.Image | None = None
 _coin_cache: Image.Image | None = None
 
 
+def _coin_square() -> Image.Image:
+    """원래 악귀코인 그림(`assets/coin.png`)을 빈 여백만 잘라 정사각형으로.
+
+    🚨 원본은 320×250에 왼쪽이 비어 있어요. 그대로 정사각형으로 줄이면 코인이 옆으로
+    찌그러져요(2026-12-03 첫 연출이 그랬음).
+    """
+    global _coin_cache
+    if _coin_cache is None:
+        src = Image.open(COIN_PATH).convert("RGBA")
+        src = src.crop(src.getbbox())
+        side = max(src.size)
+        sq = Image.new("RGBA", (side, side))
+        sq.alpha_composite(src, ((side - src.width) // 2, (side - src.height) // 2))
+        _coin_cache = sq
+    return _coin_cache
+
+
 def _stamp() -> Image.Image:
-    global _stamp_cache
-    if _stamp_cache is None:
-        _stamp_cache = Image.open(STAMP_PATH).convert("RGBA")
-    return _stamp_cache
+    # 2026-12-03 방장 요청: 빨간 도장 대신 **원래 악귀코인 그림**이 찍혀요(stamp.png는 안 씀)
+    return _coin_square()
 
 
 def _coin(size: int) -> Image.Image:
-    global _coin_cache
-    if _coin_cache is None:
-        _coin_cache = Image.open(COIN_PATH).convert("RGBA")
-    return _coin_cache.resize((size, size), Image.LANCZOS)
+    return _coin_square().resize((size, size), Image.LANCZOS)
 
 
 def _ease_in(t: float) -> float:
@@ -165,7 +177,7 @@ def _base(today: date, name: str, streak: int, total: int) -> tuple[Image.Image,
     for day in stamped:
         c, r = pos[day]
         x0, y0, x1, y1 = _cell_box(c, r)
-        _paste_center(img, _stamp_sprite(30, (day * 37) % 30 - 15, 0.9), (x0 + x1) / 2 + 4, (y0 + y1) / 2 + 2)
+        _paste_center(img, _stamp_sprite(28, (day * 37) % 16 - 8, 0.95), (x0 + x1) / 2 + 4, (y0 + y1) / 2 + 3)
 
     # 오른쪽 패널
     px = 400
@@ -177,9 +189,9 @@ def _panel(img: Image.Image, info: dict, coin_now: int, streak_now: int, bounce:
     d = ImageDraw.Draw(img)
     px = info["px"]
     cx = (px + W - 26) / 2
-    size = int(64 * (1 + 0.18 * bounce))
-    _paste_center(img, _coin(size), cx - 58, 92)
-    d.text((cx - 18, 92), f"+{coin_now}", font=_font("bold", 40), fill=GOLD, anchor="lm")
+    size = int(78 * (1 + 0.15 * bounce))
+    _paste_center(img, _coin(size), cx - 52, 90)
+    d.text((cx - 6, 92), f"+{coin_now}", font=_font("bold", 40), fill=GOLD, anchor="lm")
     d.text((cx, 150), "악귀코인", font=_font("regular", 16), fill=SUB, anchor="mm")
     d.line([(px + 24, 176), (W - 50, 176)], fill=(46, 54, 92), width=1)
     d.text((cx, 214), f"연속 {streak_now}일", font=_font("bold", 32), fill=TEXT, anchor="mm")
@@ -192,12 +204,12 @@ def _frame(base: Image.Image, info: dict, *, stamp: tuple[int, float, float] | N
     img = base.copy()
     x0, y0, x1, y1 = info["today_cell"]
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    if ring > 0:  # 찍힐 때 퍼지는 잉크 고리
+    if ring > 0:  # 찍힐 때 퍼지는 금빛 고리
         d = ImageDraw.Draw(img)
         r = 20 + 46 * ring
         a = int(200 * (1 - ring))
         layer = Image.new("RGBA", (W, H))
-        ImageDraw.Draw(layer).ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 90, 100, a), width=3)
+        ImageDraw.Draw(layer).ellipse((cx - r, cy - r, cx + r, cy + r), outline=GOLD + (a,), width=3)
         img.alpha_composite(layer)
     if stamp:
         size, angle, alpha = stamp
@@ -257,7 +269,7 @@ def _quantize(frames: list[Image.Image]) -> list[Image.Image]:
     picks = [frames[0], frames[len(frames) // 2], frames[-1]]
     swatch = Image.new("RGB", (W, 40))
     sd = ImageDraw.Draw(swatch)
-    keys = [RED, (224, 48, 60), GOLD, CYAN, TEXT, (255, 150, 160), (180, 120, 40)]
+    keys = [RED, GOLD, CYAN, TEXT, (180, 120, 40), (120, 70, 200), (175, 120, 240), (70, 40, 120)]
     bw = W // len(keys)
     for i, c in enumerate(keys):
         sd.rectangle((i * bw, 0, (i + 1) * bw, 40), fill=c)
@@ -282,7 +294,7 @@ def render(*, today: date, name: str, streak: int, total: int, coin_gain: int,
     # 준비: 오늘 칸이 금빛으로 깜빡이고, 커다란 도장이 위에서 살짝 흔들리며 대기해요
     x0, y0, x1, y1 = info["today_cell"]
     for i in range(PREP_FRAMES):
-        f = _frame(base, info, stamp=(200, -18 + 4 * math.sin(i * 1.3), 0.30 + 0.05 * (i % 2)),
+        f = _frame(base, info, stamp=(200, -8 + 4 * math.sin(i * 1.3), 0.30 + 0.05 * (i % 2)),
                    coin_now=0, streak_now=prev)
         if i % 2 == 0:
             glow = Image.new("RGBA", (W, H))
@@ -295,20 +307,20 @@ def render(*, today: date, name: str, streak: int, total: int, coin_gain: int,
     for i in range(n):
         t = _ease_in((i + 1) / n)
         size = int(200 + (56 - 200) * t)
-        frames.append((_frame(base, info, stamp=(size, -12 + 6 * (1 - t), 0.35 + 0.65 * t),
+        frames.append((_frame(base, info, stamp=(size, -5 + 8 * (1 - t), 0.35 + 0.65 * t),
                               coin_now=0, streak_now=prev), DROP_MS))
     # 쾅! 흔들림 + 잉크 고리
     for i, (dx, dy) in enumerate([(7, -5), (-5, 4), (3, -2), (0, 0)]):
-        frames.append((_frame(base, info, stamp=(52 if i == 0 else 56, -12, 1.0), shake=(dx, dy),
+        frames.append((_frame(base, info, stamp=(52 if i == 0 else 56, -5, 1.0), shake=(dx, dy),
                               ring=(i + 1) / 4, coin_now=0, streak_now=prev), SHAKE_MS))
     # 숫자 올라가기
     m = 8
     for i in range(m):
         t = _ease_out((i + 1) / m)
-        frames.append((_frame(base, info, stamp=(56, -12, 1.0), coin_now=round(coin_gain * t),
+        frames.append((_frame(base, info, stamp=(56, -5, 1.0), coin_now=round(coin_gain * t),
                               streak_now=streak if i >= m // 2 else prev,
                               bounce=math.sin(t * math.pi)), COUNT_MS))
-    last = _frame(base, info, stamp=(56, -12, 1.0), coin_now=coin_gain, streak_now=streak)
+    last = _frame(base, info, stamp=(56, -5, 1.0), coin_now=coin_gain, streak_now=streak)
     frames.append((last, HOLD_MS))
 
     if medal_key and (MEDAL_DIR / f"{medal_key}.png").exists():
