@@ -308,31 +308,67 @@ def _get_karaoke_channel_id() -> int | None:
     return get_allowed_channel_id(KARAOKE_CHANNEL_GROUP, KARAOKE_CHANNEL_ENV)
 
 
-def require_karaoke_channel():
-    """이 데코레이터를 붙인 명령어는 지정한 노래방 음성채널에 들어가 있는 사람만 쓸 수 있어요.
-    설정도 .env도 없으면 제한 없이 아무 음성채널에서나 동작해요.
+def _made_room_ids(bot) -> set[int]:
+    """`/방만들기`(cogs/room.py)로 만든 방들의 채널 ID. Room cog가 없으면 빈 집합."""
+    engine = getattr(bot.get_cog("Room"), "engine", None)
+    return set(getattr(engine, "channel_to_kind", None) or ())
 
-    ⚠️ 다른 명령어들과 달리 "명령어를 친 채널"이 아니라 "지금 들어가 있는 음성채널"을 보기
-    때문에, 공용 restrict_to_channel을 쓰지 않고 여기서 따로 판단해요."""
+
+def require_karaoke_channel(play: bool = False):
+    """노래 명령어를 **어느 음성채널에서** 쓸 수 있는지 판단해요.
+
+    🎤 2026-12-04 `#💡｜기능-추천방` 건의("노래방도 따로 만들 수 있도록")로 넓혔어요.
+       전에는 지정한 노래방 한 곳뿐이었고, 이제 **`/방만들기`로 만든 방**에서도 돼요.
+       (설정도 .env도 없으면 예전처럼 아무 음성채널에서나 돼요.)
+
+    🚨🚨 **봇은 한 서버에서 한 번에 음성채널 한 곳에만** 들어갈 수 있어요. 방을 넓히면서
+       두 가지를 같이 막아요 — 노래방 한 곳일 땐 모두 같은 방이라 필요 없던 검사예요.
+       ⒜ `/재생`(play=True): 봇이 **다른 방에서 노래 중**이면 거절해요. 안 막으면
+          `add_track_and_play`의 `move_to`가 봇을 그 방에서 끌고 와요.
+          (다른 방에 있어도 노래가 끝나 쉬는 중이면 옮겨 와도 돼요.)
+       ⒝ 나머지(일시정지·스킵·정지·음량…): **봇과 같은 방 사람만.** 안 막으면 다른 방
+          사람이 남의 노래를 끄거나 넘겨요.
+
+    ⚠️ "명령어를 친 채널"이 아니라 "지금 들어가 있는 음성채널"을 보기 때문에
+    공용 restrict_to_channel을 쓰지 않고 여기서 따로 판단해요."""
 
     async def predicate(interaction: discord.Interaction) -> bool:
         channel_id = _get_karaoke_channel_id()
-        if channel_id is None:
-            return True
-
         member = interaction.user
-        if (
-            isinstance(member, discord.Member)
-            and member.voice is not None
-            and member.voice.channel is not None
-            and member.voice.channel.id == channel_id
-        ):
-            return True
+        here = (member.voice.channel
+                if isinstance(member, discord.Member) and member.voice is not None
+                else None)
+        guild = interaction.guild
+        vc = guild.voice_client if guild is not None else None
+        bot_ch = getattr(vc, "channel", None)
 
-        await interaction.response.send_message(
-            f"이 명령어는 <#{channel_id}> 채널에 들어가 있어야 사용할 수 있어요.", ephemeral=True
-        )
-        return False
+        async def deny(text: str) -> bool:
+            await interaction.response.send_message(text, ephemeral=True)
+            return False
+
+        if here is None:
+            if channel_id is None:
+                return True     # 각 명령어가 "먼저 음성채널에 들어가주세요"를 따로 말해요
+            return await deny(f"노래방(<#{channel_id}>)이나 `/방만들기`로 만든 방에 "
+                              "들어가서 써주세요.")
+
+        allowed = (channel_id is None or here.id == channel_id
+                   or here.id in _made_room_ids(interaction.client)
+                   or (bot_ch is not None and bot_ch.id == here.id))
+        if not allowed:
+            return await deny(f"🎤 노래는 노래방(<#{channel_id}>)이나 `/방만들기`로 만든 방에서 "
+                              "틀 수 있어요.")
+
+        if bot_ch is not None and bot_ch.id != here.id:
+            if not play:
+                return await deny(f"봇은 지금 <#{bot_ch.id}>에 있어요. "
+                                  "그 방에 있는 사람만 조작할 수 있어요.")
+            cog = interaction.client.get_cog("Music")
+            if cog is not None and cog.busy_elsewhere(guild, here) is not None:
+                return await deny(f"🎤 지금 <#{bot_ch.id}>에서 노래가 나오는 중이에요. "
+                                  "봇은 한 번에 한 방에만 들어갈 수 있어서, 그쪽이 끝나면 "
+                                  "틀 수 있어요.")
+        return True
 
     return app_commands.check(predicate)
 
@@ -466,6 +502,52 @@ class Music(commands.Cog):
         if guild_id not in self.states:
             self.states[guild_id] = GuildMusicState()
         return self.states[guild_id]
+
+    def busy_elsewhere(self, guild: discord.Guild, target) -> "discord.VoiceChannel | None":
+        """봇이 `target`이 **아닌** 방에서 노래 중(재생·일시정지·다음 곡 대기)이면 그 방.
+
+        쉬는 중(대기열 비고 멈춤)이면 None → 새 방으로 옮겨 가도 돼요."""
+        vc = guild.voice_client
+        if vc is None or vc.channel is None or vc.channel.id == target.id:
+            return None
+        state = self.states.get(guild.id)
+        if vc.is_playing() or vc.is_paused() or (state is not None and state.queue):
+            return vc.channel
+        return None
+
+    async def _join(self, guild: discord.Guild, voice_channel) -> discord.VoiceClient:
+        """봇을 그 방으로 불러요. 다른 방에서 쉬고 있었으면 옮겨 오면서
+        반복·음량을 기본값으로 돌려요(앞 방 사람들이 정한 설정이라서요).
+
+        🚨 곡은 이 함수를 부른 **뒤에** 대기열에 넣어요 — 새로 접속할 때 남은 대기열을 비워요.
+           `/방만들기` 방은 방장이 나가면 지워지는데, 그때 봇은 강제로 끊기고 대기열·반복이
+           남아요(정상 퇴장 경로만 `states`를 지워요). 안 비우면 다음 방에서 남의 곡이 나와요."""
+        voice_client = guild.voice_client
+        if voice_client is None:
+            state = self._get_state(guild.id)
+            state.queue.clear()
+            state.current = None
+            state.repeat_mode = REPEAT_OFF
+            state.volume = 1.0
+            return await voice_channel.connect()
+        if voice_client.channel.id != voice_channel.id:
+            state = self._get_state(guild.id)
+            state.repeat_mode = REPEAT_OFF
+            state.volume = 1.0
+            before = voice_client.channel.name
+            await voice_client.move_to(voice_channel)
+            log.info("🎤 '%s' → '%s'로 옮겨 왔어요", before, voice_channel.name)
+        return voice_client
+
+    async def _refuse_if_busy(self, guild, voice_channel, text_channel) -> bool:
+        """🚨 검색 결과를 고르는 사이 다른 방이 먼저 틀 수 있어서 넣기 직전에 한 번 더 봐요.
+        안 보면 이 곡이 **다른 방 대기열에** 들어가요(대기열은 서버에 하나)."""
+        busy = self.busy_elsewhere(guild, voice_channel)
+        if busy is None:
+            return False
+        await text_channel.send(f"🎤 지금 <#{busy.id}>에서 노래가 나오는 중이라 못 넣었어요. "
+                                "그쪽이 끝나면 다시 `/재생` 해주세요.")
+        return True
 
     def _cancel_idle_timer(self, guild_id: int):
         state = self._get_state(guild_id)
@@ -614,8 +696,9 @@ class Music(commands.Cog):
         """검색/링크로 확정된 영상 하나를 대기열에 넣고, 필요하면 바로 재생을 시작해요.
 
         `requester`·`notify`(interaction)는 🎯 '같이 노래 듣기' 미션 판정에만 써요."""
+        if await self._refuse_if_busy(guild, voice_channel, text_channel):
+            return
         state = self._get_state(guild.id)
-        state.text_channel = text_channel
         self._cancel_idle_timer(guild.id)
 
         try:
@@ -624,6 +707,10 @@ class Music(commands.Cog):
         except Exception as e:  # noqa: BLE001
             await text_channel.send(f"⚠️ 불러오기에 실패했어요: {e}")
             return
+        # 불러오는 몇 초 사이에 다른 방이 먼저 틀었을 수 있어요.
+        if await self._refuse_if_busy(guild, voice_channel, text_channel):
+            return
+        state.text_channel = text_channel
 
         track = Track(
             title=info.get("title", "제목 없음"),
@@ -632,13 +719,8 @@ class Music(commands.Cog):
             requester_name=requester_name,
             thumbnail=info.get("thumbnail"),
         )
+        voice_client = await self._join(guild, voice_channel)
         state.queue.append(track)
-
-        voice_client = guild.voice_client
-        if voice_client is None:
-            voice_client = await voice_channel.connect()
-        elif voice_client.channel.id != voice_channel.id:
-            await voice_client.move_to(voice_channel)
 
         if not voice_client.is_playing() and not voice_client.is_paused():
             await text_channel.send(embed=_build_track_embed(track, status="🎵 대기열에 추가했어요"))
@@ -662,16 +744,18 @@ class Music(commands.Cog):
         notify=None,
     ):
         """재생목록 링크로 확정된 여러 곡을 한 번에 대기열에 넣어요."""
+        if await self._refuse_if_busy(guild, voice_channel, text_channel):
+            return
         state = self._get_state(guild.id)
         state.text_channel = text_channel
         self._cancel_idle_timer(guild.id)
 
-        added = 0
+        tracks = []
         for entry in entries[:MAX_PLAYLIST_TRACKS]:
             url = _entry_url(entry)
             if not url:
                 continue
-            state.queue.append(
+            tracks.append(
                 Track(
                     title=entry.get("title") or "제목 없음",
                     webpage_url=url,
@@ -680,21 +764,19 @@ class Music(commands.Cog):
                     thumbnail=_entry_thumbnail(entry),
                 )
             )
-            added += 1
+        added = len(tracks)
 
         if added == 0:
             await text_channel.send("⚠️ 재생목록에서 곡을 하나도 못 가져왔어요.")
             return
 
+        # 🚨 `_join`이 남은 대기열을 비울 수 있어서 **들어간 다음에** 담아요.
+        voice_client = await self._join(guild, voice_channel)
+        state.queue.extend(tracks)
+
         skipped = len(entries) - added
         note = f" (최대 {MAX_PLAYLIST_TRACKS}곡까지만 담았어요)" if skipped > 0 else ""
         await text_channel.send(f"📃 재생목록에서 **{added}곡**을 대기열에 추가했어요!{note}")
-
-        voice_client = guild.voice_client
-        if voice_client is None:
-            voice_client = await voice_channel.connect()
-        elif voice_client.channel.id != voice_channel.id:
-            await voice_client.move_to(voice_channel)
 
         if not voice_client.is_playing() and not voice_client.is_paused():
             await self._play_next(guild)
@@ -703,9 +785,9 @@ class Music(commands.Cog):
     # ============================================================
     # 슬래시 명령어
     # ============================================================
-    @app_commands.command(name="재생", description="노래방 음성채널에서 노래를 재생해요. (검색어 또는 유튜브 링크)")
+    @app_commands.command(name="재생", description="노래방이나 직접 만든 방에서 노래를 재생해요. (검색어 또는 유튜브 링크)")
     @app_commands.describe(검색어="재생할 노래 제목 또는 유튜브 링크")
-    @require_karaoke_channel()
+    @require_karaoke_channel(play=True)
     async def play(self, interaction: discord.Interaction, 검색어: str):
         await interaction.response.defer()
 
