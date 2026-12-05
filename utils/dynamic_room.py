@@ -744,6 +744,59 @@ class DynamicRoomEngine:
             ephemeral=True,
         )
 
+    async def open_party_room(
+        self, guild: discord.Guild, owner: discord.Member, members: list[discord.Member],
+        name: str, kind: str = "rank", reason_channel=None,
+    ) -> tuple[discord.VoiceChannel | None, bool]:
+        """📣 파티 구인이 다 찼을 때 **모집한 사람 이름으로** 방을 열어요. (2026-12-05)
+
+        `create_room`은 버튼을 누른 사람(interaction.user)이 방장이라 여기서 못 써요 —
+        마지막 참가자가 버튼을 누르는 순간 방이 열리는데, 방장은 모집한 사람이어야 해요.
+        그래서 interaction 없이 부를 수 있게 따로 뒀어요. 권한표·추적·빈 방 정리는 같아요.
+
+        - 모집한 사람에게 **이미 열린 방이 있으면** 새로 안 만들고 그 방에 참가자만 들여요.
+        - 참가자는 처음부터 권한표에 넣어요(`/방초대`를 한 것과 같아요, API 한 번).
+        돌려주는 값: (방, 새로 만들었나). 권한이 없으면 (None, False)."""
+        existing_id = self.owner_to_channel.get(owner.id)
+        existing = guild.get_channel(existing_id) if existing_id else None
+        if isinstance(existing, discord.VoiceChannel):
+            for m in members:
+                if m.id == owner.id:
+                    continue
+                try:
+                    await existing.set_permissions(m, connect=True, view_channel=True,
+                                                   reason=f"📣 파티 구인 ({owner.display_name})")
+                except discord.HTTPException as error:
+                    log.warning("📣 파티 참가자 입장 권한 실패 %s: %s", m.id, error)
+            return existing, False
+        if existing_id is not None:
+            self._cleanup_tracking(existing_id)
+
+        category = self._get_category(guild, kind)
+        overwrites = build_room_overwrites(guild, owner, category)
+        for m in members:
+            if m.id == owner.id:
+                continue
+            ow = overwrites.get(m) or discord.PermissionOverwrite()
+            ow.update(view_channel=True, connect=True, speak=True, send_messages=True)
+            overwrites[m] = ow
+        try:
+            channel = await guild.create_voice_channel(
+                name=name[:100], category=category, overwrites=overwrites,
+                bitrate=int(guild.bitrate_limit),
+                reason=f"📣 파티 구인 완료 (방장: {owner.display_name})",
+            )
+        except discord.HTTPException as error:
+            log.warning("📣 파티 방을 못 만들었어요: %s", error)
+            return None, False
+
+        self._track(channel.id, owner.id, kind, False)
+        self._schedule_unused_check(channel)
+        # 🎯 방 만들기 미션 — 진짜 방이 열린 거라 `create_room`과 똑같이 올려요(방장 한 명만).
+        from cogs import mission as mission_cog
+        await mission_cog.on_action(owner.id, "create_room", reason_channel, owner)
+        return channel, True
+
     async def invite(self, interaction: discord.Interaction, 대상: discord.Member):
         await interaction.response.defer(ephemeral=True)
 

@@ -60,7 +60,7 @@ async def main():
     from cogs import panels
 
     bot = commands.Bot(command_prefix="!", intents=discord.Intents.default())
-    for name in ["akgui_shop", "fishing", "card_gacha", "room", "balodle", "server_goal", "tactics", "meetup", "panels"]:
+    for name in ["akgui_shop", "fishing", "card_gacha", "room", "balodle", "server_goal", "tactics", "party", "meetup", "panels"]:
         await bot.load_extension(f"cogs.{name}")
     hub = bot.get_cog("Panels")
     names = {c.name for c in bot.tree.get_commands()}

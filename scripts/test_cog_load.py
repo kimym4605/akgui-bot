@@ -43,6 +43,8 @@ TARGET_COGS = ["attendance", "achievement", "team", "rank", "betting", "mission"
                "server_goal",
                # ✅ 2026-11-25 신설. 🗺️ 웹 전술판 (봇 안 웹 서버)
                "tactics",
+               # ✅ 2026-12-05 신설. 📣 파티 구인 (명령어 없음, /패널로 박는 패널)
+               "party",
                # ✅ 2026-11-26 신설. 🧭 /패널 — 패널 명령어 7개를 하나로(전역 100개 한도)
                "panels"]
 NEW_COMMANDS = {"프로필", "업적", "내전전적", "주간랭킹", "내전시즌", "팀짜기", "팀보기",
