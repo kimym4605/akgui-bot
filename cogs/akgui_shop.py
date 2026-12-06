@@ -688,8 +688,15 @@ async def act_buy_rod(interaction: discord.Interaction, *, small: bool = False) 
     두면 한쪽만 고치는 사고가 나요(지급→차감→실패 시 환불 순서가 핵심이에요)."""
     if not await ack(interaction, ephemeral=True, thinking=True):
         return
-    from cogs.fishing import purchase_rod
+    from cogs.fishing import purchase_rod, rod_sets_prompt
 
+    # 🎣 큰 낚시대는 **몇 세트 살지 먼저 물어요**(2026-12-07 사용자 요청 — 하루 70번
+    #    던지는 사람이 버튼을 7번 누르고 있었어요). 실제 구매는 `RodSetsView`가
+    #    `purchase_rod(sets=)`로 해요. 소형은 코인 적은 사람용이라 그대로 1개 즉시.
+    if not small:
+        content, view = await rod_sets_prompt(interaction.user.id)
+        await interaction.followup.send(content, view=view, ephemeral=True)
+        return
     _, msg = await purchase_rod(interaction.user.id, small=small)
     await interaction.followup.send(msg, ephemeral=True)
 

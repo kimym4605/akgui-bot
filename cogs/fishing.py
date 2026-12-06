@@ -238,8 +238,12 @@ def roll_catch(rng: random.Random | None = None) -> str:
     return rng.choice(_GRADE_KEYS[grade])
 
 
-async def purchase_rod(user_id, small: bool = False) -> tuple[bool, str]:
-    """낚시대 한 개를 사요. (성공, 안내문). `/악귀상점`과 🎣 버튼이 **같이** 써요.
+async def purchase_rod(user_id, small: bool = False, sets: int = 1) -> tuple[bool, str]:
+    """낚시대를 `sets`개 사요. (성공, 안내문). `/악귀상점`과 🎣 버튼이 **같이** 써요.
+
+    🎣 **세트 구매(2026-12-07)**: 하루 70번 던지는 사람이 버튼을 7번 누르고 있었어요.
+    `RodSetsView`에서 고른 세트 수만큼 **한 번에** 지급·차감해요. 횟수당 값은 그대로라
+    경제는 안 바뀌어요(발행 상한은 하루 던진 횟수에 있어요). 소형은 늘 1개예요.
 
     🚨 **지급을 먼저, 차감을 나중에** 해요. 반대로 하면 차감 뒤 지급이 실패했을 때
     코인만 사라져요. 차감이 실패하면 `refund_rod`로 되돌려서 공짜 낚시대를 막아요.
@@ -250,12 +254,17 @@ async def purchase_rod(user_id, small: bool = False) -> tuple[bool, str]:
     `utils/fish_data.py`의 `SMALL_ROD_PRICE` 주석에 있어요.
     ⚠️ **분기는 값 두 개뿐이에요.** 로직을 복사해서 두 함수로 만들면 지급→차감→환불
     순서를 한쪽만 고치는 사고가 나요(이 저장소에서 반복된 사고예요)."""
-    price = SMALL_ROD_PRICE if small else ROD_PRICE
-    durability = SMALL_ROD_DURABILITY if small else ROD_DURABILITY
+    # 🚨 세트 수는 버튼이 주지만 **여기서 다시 막아요** — 0이나 음수가 들어오면
+    #    `$inc`가 내구도를 깎고 `spend(0)`이 통과해요.
+    sets = 1 if small else max(1, min(int(sets), ROD_SETS_MAX))
+    price = (SMALL_ROD_PRICE if small else ROD_PRICE) * sets
+    durability = (SMALL_ROD_DURABILITY if small else ROD_DURABILITY) * sets
     # 🚨 note를 갈라야 리포트에서 어느 쪽이 팔리는지 보여요. `낚시대`로 시작하니
     #    `report_economy.py`의 🎣 낚시대 집계에는 **둘 다** 그대로 들어가요.
+    #    (리포트는 금액 합계라 세트로 사도 그대로 맞아요.)
     note = f"{ROD_NOTE}:소형" if small else ROD_NOTE
-    label = "🎣 소형 낚시대" if small else "🎣 낚시대"
+    label = ("🎣 소형 낚시대" if small else
+             f"🎣 낚시대 {sets}세트" if sets > 1 else "🎣 낚시대")
 
     # ⚠️ 하루 제한이 없어서(2026-10-17 4차) 지급은 항상 성공해요. 그래도 순서는
     #    그대로 지급 -> 차감 -> 실패 시 환불이에요.
@@ -266,17 +275,24 @@ async def purchase_rod(user_id, small: bool = False) -> tuple[bool, str]:
         balance = await coin_wallet.get_balance(user_id)
         # ⭐ 큰 걸 못 사는 사람에게 **소형이 있다는 걸 알려줘요.** 이 안내가 없으면
         #    문턱을 낮춰도 그런 상품이 있는 줄 모르고 끝나요(상점 3종이 그래서 0건이었어요).
-        hint = (f"\n-# 🎣 **소형 낚시대**는 **{SMALL_ROD_PRICE}코인**에 "
-                f"**{SMALL_ROD_DURABILITY}번**이에요. 그쪽은 지금 살 수 있어요."
-                if not small and balance >= SMALL_ROD_PRICE else
-                "\n-# `/출석` · `/미션` · `/업적`으로 모을 수 있어요.")
+        # ⭐ 세트를 많이 골라 모자란 거면 **몇 세트까지 되는지** 알려줘요(창은 남아서
+        #    바로 다시 고를 수 있어요 — `RodSetsView`).
+        if not small and balance >= ROD_PRICE:
+            hint = (f"\n-# 지금 코인으로는 **{balance // ROD_PRICE}세트**까지 살 수 있어요 "
+                    "— 다시 골라 주세요.")
+        elif not small and balance >= SMALL_ROD_PRICE:
+            hint = (f"\n-# 🎣 **소형 낚시대**는 **{SMALL_ROD_PRICE}코인**에 "
+                    f"**{SMALL_ROD_DURABILITY}번**이에요. 그쪽은 지금 살 수 있어요.")
+        else:
+            hint = "\n-# `/출석` · `/미션` · `/업적`으로 모을 수 있어요."
         return False, (
             f"악귀코인이 부족해요. {label}는 **{price}코인**인데 "
             f"지금 **{balance}개** 있어요.{hint}"
         )
 
     balance = await coin_wallet.get_balance(user_id)
-    log.info("🎣 낚시대 구매(%s): %s %d코인", "소형" if small else "일반", user_id, price)
+    log.info("🎣 낚시대 구매(%s×%d): %s %d코인", "소형" if small else "일반", sets,
+             user_id, price)
 
     # ⭐ 하루 상한(2026-10-20 6차)을 **산 직후에 알려줘요.** 오늘 횟수가 다 찼거나
     #    내구도보다 적게 남았으면 "내일 이어서 쓴다"를 분명히 해야 해요 — 모르고
@@ -302,6 +318,87 @@ async def purchase_rod(user_id, small: bool = False) -> tuple[bool, str]:
     )
 
 
+ROD_SETS_MAX = 10   # 한 번에 살 수 있는 최대 세트 (= 100번). 실수로 코인이 묶이지 않게.
+
+
+async def rod_sets_prompt(user_id) -> tuple[str, "RodSetsView"]:
+    """🎣 세트 고르기 창의 (안내문, 뷰). 상점·패널·낚시대 없음 버튼이 **같이** 써요.
+
+    ⭐ **오늘 남은 만큼**(= 오늘 더 던질 수 있는 횟수 − 이미 가진 내구도)을 세트로
+    올림해서 ⭐ 추천으로 맨 위에 둬요. 연속 출석 보너스로 사람마다 하루 횟수가
+    20~70번이라, 이게 없으면 각자 계산해야 해요."""
+    have, _ = await fishing_store.rod_state(user_id)
+    used, cap = await fishing_store.cast_quota(user_id)
+    balance = await coin_wallet.get_balance(user_id)
+
+    recommend = 0
+    if cap:
+        today_left = max(0, cap - used)
+        need = max(0, today_left - have)
+        recommend = min(ROD_SETS_MAX, -(-need // ROD_DURABILITY))
+        quota = f"오늘 **{today_left}번** 더 던질 수 있어요"
+    else:
+        quota = "오늘 던질 수 있는 횟수는 제한이 없어요"
+    content = (
+        f"🎣 **낚시대를 몇 세트 살까요?** (1세트 = {ROD_PRICE}코인 · {ROD_DURABILITY}번)\n"
+        f"지금 낚시대 **{have}번** 남음 · {quota}\n"
+        f"-# 가진 악귀코인 **{balance}개** · 남은 횟수는 다음 날로 넘어가요"
+    )
+    if cap and recommend == 0:
+        content += "\n-# 오늘 던질 만큼은 이미 있어요 — 더 사면 내일 써요"
+    return content, RodSetsView(user_id, recommend)
+
+
+class RodSetsView(discord.ui.View):
+    """🎣 세트 수 고르기 (2026-12-07 사용자 요청: "몇 세트 살지 물어보자").
+
+    ⚠️ 본인만 보는 창이라 `self`에 상태를 둬도 돼요(영속 뷰가 아니에요).
+    🚨 고르는 즉시 사요 — 두 번 눌러 두 번 사는 일을 `_busy`로 막아요."""
+
+    def __init__(self, user_id: int, recommend: int = 0):
+        super().__init__(timeout=180)
+        self.user_id = user_id
+        self._busy = False
+        options = []
+        if recommend:
+            options.append(discord.SelectOption(
+                label=f"⭐ {recommend}세트 — 오늘 남은 만큼",
+                description=f"{ROD_PRICE * recommend}코인 · {ROD_DURABILITY * recommend}번",
+                value=str(recommend)))
+        for n in range(1, ROD_SETS_MAX + 1):
+            if n == recommend:
+                continue
+            options.append(discord.SelectOption(
+                label=f"{n}세트",
+                description=f"{ROD_PRICE * n}코인 · {ROD_DURABILITY * n}번",
+                value=str(n)))
+        select = discord.ui.Select(placeholder="세트 수 고르기", options=options)
+        select.callback = self._picked
+        self.add_item(select)
+        self._select = select
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.user.id == self.user_id
+
+    async def _picked(self, interaction: discord.Interaction) -> None:
+        if self._busy:
+            await interaction.response.defer()
+            return
+        self._busy = True
+        try:
+            await interaction.response.defer()
+            sets = int(self._select.values[0])
+            ok, msg = await purchase_rod(interaction.user.id, sets=sets)
+            try:
+                # ⚠️ 코인이 모자라면 창을 남겨둬요 — 적게 골라 바로 다시 살 수 있게.
+                await interaction.edit_original_response(
+                    content=msg, view=None if ok else self)
+            except discord.HTTPException:
+                await interaction.followup.send(msg, ephemeral=True)
+        finally:
+            self._busy = False
+
+
 class BuyRodView(discord.ui.View):
     """🎣 낚시대 구매 버튼.
 
@@ -318,7 +415,13 @@ class BuyRodView(discord.ui.View):
 
     @discord.ui.button(label="낚시대 사기", emoji=akg_icon("rod", "🎣"), style=discord.ButtonStyle.success)
     async def buy(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._buy(interaction, small=False)
+        # 🎣 큰 낚시대는 세트 수부터 물어요(2026-12-07). 소형은 그대로 1개.
+        await interaction.response.defer(ephemeral=True)
+        content, view = await rod_sets_prompt(interaction.user.id)
+        try:
+            await interaction.edit_original_response(content=content, embed=None, view=view)
+        except discord.HTTPException:
+            await interaction.followup.send(content, view=view, ephemeral=True)
 
     # ⭐ **코인이 모자란 사람이 막히는 바로 그 자리**에 소형을 같이 띄워요. 상점 진열만
     #    해두면 발견이 안 돼요(리롤권·보호권·테마가 그래서 0건이에요).
