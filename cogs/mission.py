@@ -550,6 +550,10 @@ class Mission(commands.Cog):
         consecutive_failures = 0
         aborted = False
         for user_id in user_ids:
+            # 🚪 서버를 나간 사람은 전적 조회부터 건너뛰어요(2026-12-07). 라이엇 연동은 나가도
+            #    남아 있어서, 나간 사람 몫으로 30분마다 Henrik 호출을 쓰고 경기 카드까지 올렸어요.
+            if not self._still_in_server(user_id):
+                continue
             # 한 사람에서 예외가 새어나가면 나머지가 통째로 밀리고 루프까지 죽어요.
             try:
                 newly, fetched = await self._auto_check_one(user_id, valorant_keys)
@@ -576,6 +580,16 @@ class Mission(commands.Cog):
             )
         elif looked_up:
             log.info("🎯 발로란트 미션 자동 확인: %d명 조회, %d개 완료", looked_up, completed)
+
+    def _still_in_server(self, user_id: int) -> bool:
+        """봇이 있는 서버 중 하나라도 이 사람이 있으면 True.
+
+        ⚠️ 확실할 때만 False예요. 봇이 아직 서버 목록·멤버 목록을 다 못 받았으면
+        (막 켜졌을 때) 나간 걸로 치지 않아요 — 전원이 빠지는 것보다 낫거든요."""
+        guilds = list(getattr(self.bot, "guilds", None) or [])
+        if not guilds or not all(getattr(g, "chunked", True) for g in guilds):
+            return True
+        return any(g.get_member(user_id) is not None for g in guilds)
 
     async def _auto_check_one(
         self, user_id: int, valorant_keys: set[str]

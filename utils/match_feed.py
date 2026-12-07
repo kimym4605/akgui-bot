@@ -17,6 +17,9 @@ HenrikDev는 분당 30회를 키 하나로 나눠 써요(`utils/henrik_api.py`).
 - `/채널설정`으로 알림 채널을 안 정했으면 → 아무 데도 안 올려요
 - 그 사람이 `/알림설정`에서 껐으면 → 안 올려요
 - 이미 올린 경기면 → 안 올려요(`utils/match_feed_store.py`)
+- 서버를 나간 사람이면 → 안 올려요 (2026-12-07)
+
+🔕 올릴 때는 **무음(@silent)**으로 보내요(2026-12-07). 경기마다 울려서 시끄럽다는 말이 있었어요.
 - `FEED_MAX_AGE_HOURS`보다 오래된 경기 → 안 올려요
 - 🚨 그 사람을 **처음 보는 경우**도 안 올려요. 기능을 켜는 순간 등록된 전원의 오늘 경기가
   한꺼번에 쏟아지는 걸 막아요(21명 × 10경기 = 200개).
@@ -248,6 +251,13 @@ async def post_new_matches(
     guild = getattr(channel, "guild", None)
     if guild is not None:
         member = guild.get_member(user_id)
+        # 🚪 서버를 나간 사람은 안 올려요(2026-12-07 신고: "나간 사람 전적이 계속 떠").
+        #    라이엇 연동은 나가도 남아 있어서 미션 루프가 계속 넘겨줘요.
+        #    ⚠️ 멤버 목록을 아직 다 못 받은 때(`chunked` False)는 나간 걸로 치지 않아요.
+        #    기록(`mark`)도 안 남기니, 다시 들어오면 12시간 안의 경기는 그대로 올라가요.
+        if member is None and getattr(guild, "chunked", True):
+            log.info("🔔 %s 님은 서버에 없어서 경기 알림을 건너뛰어요", riot_id)
+            return 0
     display = member.display_name if member else riot_id.split("#")[0]
 
     posted = []
@@ -270,7 +280,9 @@ async def post_new_matches(
             embed.set_image(url=f"attachment://{CARD_FILE}")
             kw["file"] = discord.File(io.BytesIO(png), filename=CARD_FILE)
         try:
-            await channel.send(embed=embed, **kw)
+            # 🔕 무음(@silent)으로 보내요(2026-12-07 "끝날 때마다 울려서 시끄럽다").
+            #    채널엔 그대로 올라오고 안 읽음 표시도 생기지만, 소리·푸시 알림은 안 가요.
+            await channel.send(embed=embed, silent=True, **kw)
         except discord.HTTPException:
             log.warning("🔔 경기 알림 전송 실패 (user=%s)", user_id, exc_info=True)
             break

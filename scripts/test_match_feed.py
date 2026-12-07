@@ -38,6 +38,7 @@ def check(label, ok, detail=""):
 class FakeChannel:
     def __init__(self, fail=False):
         self.sent = []
+        self.kwargs = []
         self.fail = fail
         self.guild = None
 
@@ -49,6 +50,7 @@ class FakeChannel:
                 types.SimpleNamespace(status=500, reason="Internal Server Error"), "boom"
             )
         self.sent.append(kw.get("embed"))
+        self.kwargs.append(kw)
 
 
 class FakeBot:
@@ -190,6 +192,40 @@ async def main():
     ch = FakeChannel()
     n = await match_feed.post_new_matches(FakeBot(ch), USER, RIOT, with_new, stats_of)
     check("알림을 끈 사람은 안 올린다", n == 0 and not ch.sent)
+
+    # ── ⒤ 무음 · 나간 사람 (2026-12-07) ─────────────────────────────
+    print("\n⒤ 🔕 무음으로 보내고, 🚪 나간 사람은 안 올린다")
+    match_feed.notify_prefs = types.SimpleNamespace(is_enabled=enabled)  # type: ignore
+    match_feed.match_feed_store = FakeStore()  # type: ignore[assignment]
+    await match_feed.post_new_matches(FakeBot(FakeChannel()), USER, RIOT, first, stats_of)  # 기준선
+    ch = FakeChannel()
+    n = await match_feed.post_new_matches(FakeBot(ch), USER, RIOT, [make_match("q1")] + first, stats_of)
+    check("올릴 때 silent=True", n == 1 and ch.kwargs and ch.kwargs[0].get("silent") is True,
+          f"{ch.kwargs[:1]}")
+
+    class FakeGuild:
+        def __init__(self, members, chunked=True):
+            self.members, self.chunked = members, chunked
+
+        def get_member(self, uid):
+            return self.members.get(uid)
+
+    ch = FakeChannel()
+    ch.guild = FakeGuild({})
+    store3 = match_feed.match_feed_store
+    n = await match_feed.post_new_matches(FakeBot(ch), USER, RIOT, [make_match("left1")] + first, stats_of)
+    check("서버를 나간 사람은 안 올린다", n == 0 and not ch.sent, f"{n}건")
+    check("나간 동안의 경기는 기록에 안 남는다", "left1" not in store3.marked)
+
+    ch = FakeChannel()
+    ch.guild = FakeGuild({}, chunked=False)
+    n = await match_feed.post_new_matches(FakeBot(ch), USER, RIOT, [make_match("boot1")] + first, stats_of)
+    check("멤버 목록을 아직 다 못 받았으면 그대로 올린다", n == 1, f"{n}건")
+
+    ch = FakeChannel()
+    ch.guild = FakeGuild({USER: types.SimpleNamespace(display_name="노예")})
+    n = await match_feed.post_new_matches(FakeBot(ch), USER, RIOT, [make_match("in1")] + first, stats_of)
+    check("서버에 있는 사람은 올린다", n == 1, f"{n}건")
 
     # ── ⒣ 카드 내용 ─────────────────────────────────────────────────
     print("\n⒣ 카드 내용")
