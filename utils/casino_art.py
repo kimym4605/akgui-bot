@@ -39,12 +39,13 @@ log = logging.getLogger(__name__)
 
 ART_DIR = Path(__file__).resolve().parent.parent / "assets" / "casino"
 
-GOLD = (255, 205, 96)
-GOLD_DARK = (150, 104, 32)
-INK = (22, 12, 40)             # 도박장 기본 어둠(보라빛 검정)
-PANEL = (38, 22, 64)
-TEXT = (248, 242, 255)
-MUTED = (176, 160, 204)
+# 🎨 발로란트 네온 테마(2026-12-09): 빨강 강조 + 남색 어둠 + 회백색 글자. 서버 네온 그림과 같은 색이에요.
+ACCENT = (255, 70, 85)         # 발로란트 빨강 #FF4655 (테두리·제목)
+ACCENT_DARK = (140, 28, 40)
+INK = (10, 16, 26)             # 도박장 기본 어둠(남색 검정)
+PANEL = (16, 28, 42)
+TEXT = (236, 232, 225)         # 회백색 #ECE8E1
+MUTED = (150, 168, 186)
 WIN = (118, 236, 150)
 LOSE = (176, 172, 190)
 RED = (236, 78, 92)
@@ -80,14 +81,14 @@ def _cover(im: Image.Image, w: int, h: int) -> Image.Image:
 def _backdrop(w: int, h: int, *, dark: float = 0.5, blur: float = 2.5) -> Image.Image:
     """도박장 배경을 깔고 어둡게 눌러요(글씨·기계가 떠 보이게). RGB.
 
-    그림이 없으면 보라 그라데이션으로 물러나요."""
+    그림이 없으면 남색 그라데이션으로 물러나요."""
     hall = _load("hall", "RGB")
     if hall is None:
         bg = Image.new("RGB", (w, h))
         d = ImageDraw.Draw(bg)
         for y in range(h):
             t = y / max(1, h - 1)
-            d.line([(0, y), (w, y)], fill=(int(52 - 28 * t), int(28 - 14 * t), int(88 - 44 * t)))
+            d.line([(0, y), (w, y)], fill=(int(16 - 6 * t), int(28 - 12 * t), int(46 - 20 * t)))
         return bg
     bg = _cover(hall, w, h)
     if blur:
@@ -162,7 +163,7 @@ def slot_seconds(multiplier: int) -> float:
 def slot_banner(multiplier: int) -> tuple[str, tuple[int, int, int]]:
     """릴 아래 띠에 적을 한 줄. 배당 숫자는 받은 값 그대로 써요."""
     if multiplier > games.SLOT_PAIR_PAYOUT:
-        return f"세 개 일치!  {multiplier}배", GOLD
+        return f"세 개 일치!  {multiplier}배", ACCENT
     if multiplier == games.SLOT_PAIR_PAYOUT:
         return "두 개 일치 · 본전", TEXT
     return "꽝", LOSE
@@ -239,10 +240,10 @@ def _slot_build(symbols: list[str], multiplier: int) -> tuple[list[Image.Image],
     # ── 안 움직이는 바탕 ──
     base = _backdrop(SLOT_W, SLOT_H)
     d = ImageDraw.Draw(base, "RGBA")
-    d.rounded_rectangle(SLOT_PANEL, 24, fill=PANEL + (240,), outline=GOLD, width=3)
+    d.rounded_rectangle(SLOT_PANEL, 24, fill=PANEL + (240,), outline=ACCENT, width=3)
     d.rounded_rectangle((SLOT_PANEL[0] + 7, SLOT_PANEL[1] + 7, SLOT_PANEL[2] - 7, SLOT_PANEL[3] - 7), 18,
-                        outline=GOLD_DARK + (180,), width=1)
-    _center(d, SLOT_W / 2, 20, "악귀 슬롯", _font("bold", 23), GOLD, stroke_width=2, stroke_fill=INK)
+                        outline=ACCENT_DARK + (180,), width=1)
+    _center(d, SLOT_W / 2, 20, "악귀 슬롯", _font("bold", 23), ACCENT, stroke_width=2, stroke_fill=INK)
     d.rounded_rectangle(SLOT_BAY, 16, fill=INK)
     # 배당표 한 줄 — `SLOT_SYMBOLS`에서 읽어요(손으로 적지 않아요).
     pay_font, note_font = _font("bold", 17), _font("regular", 15)
@@ -293,13 +294,13 @@ def _slot_build(symbols: list[str], multiplier: int) -> tuple[list[Image.Image],
             x = REEL_LEFT + r * (REEL_W + REEL_GAP) - dx0
             dyn.paste(win, (x, reel_y), mask)
             if hit:
-                edge, width = (GOLD, 5) if glow else (GOLD_DARK, 3)
+                edge, width = (ACCENT, 5) if glow else (ACCENT_DARK, 3)
             else:
-                edge, width = ((92, 72, 122) if t_ms < stop or done else GOLD_DARK), 3
+                edge, width = ((60, 80, 100) if t_ms < stop or done else ACCENT_DARK), 3
             dd.rounded_rectangle((x - 2, reel_y - 2, x + REEL_W + 1, reel_y + REEL_H + 1), 14, outline=edge, width=width)
         # 가운데 줄(당첨선) 표시 — 양옆 세모
         mid = reel_y + REEL_H // 2
-        mark = GOLD if not done or (paired and glow) else GOLD_DARK
+        mark = ACCENT if not done or (paired and glow) else ACCENT_DARK
         dd.polygon([(3, mid - 8), (12, mid), (3, mid + 8)], fill=mark)
         dd.polygon([(bay_w - 4, mid - 8), (bay_w - 13, mid), (bay_w - 4, mid + 8)], fill=mark)
         if done:
@@ -375,8 +376,8 @@ def _highlow_image(number: int, choice: str, multiplier: int) -> Image.Image:
     """1~100 눈금 위에 구간(낮다·하우스·높다)과 굴린 수를 그려요. 구간은 `casino_games` 상수에서 읽어요."""
     img = _backdrop(HL_W, HL_H)
     d = ImageDraw.Draw(img, "RGBA")
-    d.rounded_rectangle((20, 12, HL_W - 20, HL_H - 12), 24, fill=PANEL + (240,), outline=GOLD, width=3)
-    _center(d, HL_W / 2, 20, "하이로우", _font("bold", 23), GOLD, stroke_width=2, stroke_fill=INK)
+    d.rounded_rectangle((20, 12, HL_W - 20, HL_H - 12), 24, fill=PANEL + (240,), outline=ACCENT, width=3)
+    _center(d, HL_W / 2, 20, "하이로우", _font("bold", 23), ACCENT, stroke_width=2, stroke_fill=INK)
 
     x0, y0, x1, y1 = HL_BAR
     top = games.HIGHLOW_MAX
@@ -396,7 +397,7 @@ def _highlow_image(number: int, choice: str, multiplier: int) -> Image.Image:
     clip = Image.new("L", img.size, 0)
     ImageDraw.Draw(clip).rounded_rectangle(HL_BAR, 12, fill=255)
     img.paste(bar, (0, 0), Image.composite(bar.getchannel("A"), Image.new("L", img.size, 0), clip))
-    d.rounded_rectangle((x0 - 2, y0 - 2, x1 + 2, y1 + 2), 13, outline=GOLD_DARK, width=2)
+    d.rounded_rectangle((x0 - 2, y0 - 2, x1 + 2, y1 + 2), 13, outline=ACCENT_DARK, width=2)
 
     small = _font("bold", 15)
     for name, a, b, color, label in zones:
@@ -426,7 +427,7 @@ def _highlow_image(number: int, choice: str, multiplier: int) -> Image.Image:
 BJ_W, BJ_H = 640, 400
 CARD_W, CARD_H = 86, 122
 CARD_FACE = (252, 250, 244)
-SUIT_RED, SUIT_BLACK = (212, 46, 62), (30, 24, 46)
+SUIT_RED, SUIT_BLACK = (212, 46, 62), (20, 26, 36)
 SUITS = ("spade", "heart", "diamond", "club")
 BJ_ROW_DEALER, BJ_ROW_PLAYER = 30, BJ_H - 30 - CARD_H
 BJ_CARDS_LEFT, BJ_CARDS_RIGHT = 138, BJ_W - 26      # 카드가 놓이는 가로 범위(왼쪽은 이름표 자리)
@@ -483,7 +484,7 @@ def _card_face(rank: int, suit: str) -> Image.Image:
     얹으면 글자 가장자리가 거뭇해져요."""
     card = Image.new("RGBA", (CARD_W, CARD_H), (0, 0, 0, 0))
     ImageDraw.Draw(card).rounded_rectangle((0, 0, CARD_W - 1, CARD_H - 1), 10, fill=CARD_FACE + (255,),
-                                           outline=(60, 44, 84, 255), width=2)
+                                           outline=(40, 52, 70, 255), width=2)
     color = SUIT_RED if suit in ("heart", "diamond") else SUIT_BLACK
     label = games.card_label(rank)
     font = _font("bold", 27 if len(label) == 1 else 23)
@@ -504,9 +505,9 @@ def _card_back() -> Image.Image:
     mask = Image.new("L", (CARD_W, CARD_H), 0)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, CARD_W - 1, CARD_H - 1), 10, fill=255)
     art = _load("cardback", "RGB")
-    back = _cover(art, CARD_W, CARD_H) if art is not None else Image.new("RGB", (CARD_W, CARD_H), (70, 38, 122))
+    back = _cover(art, CARD_W, CARD_H) if art is not None else Image.new("RGB", (CARD_W, CARD_H), (20, 32, 52))
     card.paste(back, (0, 0), mask)
-    ImageDraw.Draw(card).rounded_rectangle((0, 0, CARD_W - 1, CARD_H - 1), 10, outline=GOLD + (255,), width=2)
+    ImageDraw.Draw(card).rounded_rectangle((0, 0, CARD_W - 1, CARD_H - 1), 10, outline=ACCENT + (255,), width=2)
     return card
 
 
@@ -537,9 +538,9 @@ class _BjKit:
 
     def __init__(self):
         felt = _load("felt", "RGB")
-        self.table = _cover(felt, BJ_W, BJ_H) if felt is not None else Image.new("RGB", (BJ_W, BJ_H), (58, 30, 104))
+        self.table = _cover(felt, BJ_W, BJ_H) if felt is not None else Image.new("RGB", (BJ_W, BJ_H), (14, 26, 40))
         self.shadow = Image.new("RGBA", (CARD_W + 8, CARD_H + 8), (0, 0, 0, 0))
-        ImageDraw.Draw(self.shadow).rounded_rectangle((3, 4, CARD_W + 4, CARD_H + 5), 11, fill=(8, 2, 20, 110))
+        ImageDraw.Draw(self.shadow).rounded_rectangle((3, 4, CARD_W + 4, CARD_H + 5), 11, fill=(2, 6, 12, 110))
         self._back: Image.Image | None = None
         self._faces: dict[tuple[int, str], Image.Image] = {}
 
@@ -577,7 +578,7 @@ def _bj_scene(kit: _BjKit, rows: list[tuple[int, str, list[BjCard]]], *, note: s
         hidden = y == BJ_ROW_DEALER and any(phase < 0.5 for *_r, phase in cards)
         value = games.hand_value(shown)
         # 이름표 + 합계
-        d.rounded_rectangle((24, y + 30, 122, y + 92), 16, fill=INK + (205,), outline=GOLD_DARK, width=2)
+        d.rounded_rectangle((24, y + 30, 122, y + 92), 16, fill=INK + (205,), outline=ACCENT_DARK, width=2)
         _center(d, 73, y + 35, name, _font("bold", 19), MUTED)
         total = f"{value}+?" if hidden else (str(value) if cards else "-")
         _center(d, 73, y + 58, total, _font("bold", 25), RED if value > 21 else TEXT)
@@ -639,7 +640,7 @@ def _bj_overlay(img: Image.Image, d: ImageDraw.ImageDraw, *, note: str, outcome:
         tag, tag_font = f"베팅 {bet}코인", _font("bold", 16)
         tag_w = d.textlength(tag, font=tag_font) + 28
         d.rounded_rectangle((BJ_W - 22 - tag_w, cy - 16, BJ_W - 22, cy + 16), 16, fill=INK + (195,))
-        d.text((BJ_W - 22 - tag_w + 14, cy - 10), tag, font=tag_font, fill=GOLD)
+        d.text((BJ_W - 22 - tag_w + 14, cy - 10), tag, font=tag_font, fill=ACCENT)
     text, color = blackjack_banner(note, outcome)
     if text:
         # 띠는 **가운데**에 두되 베팅 꼬리표와 안 겹치게, 넘치면 글자를 줄여요.
@@ -650,7 +651,7 @@ def _bj_overlay(img: Image.Image, d: ImageDraw.ImageDraw, *, note: str, outcome:
         font = _font("bold", size)
         tw = d.textlength(text, font=font)
         d.rounded_rectangle(((BJ_W - tw) / 2 - 24, cy - 23, (BJ_W + tw) / 2 + 24, cy + 23), 23,
-                            fill=INK + (225,), outline=GOLD if outcome else GOLD_DARK, width=2)
+                            fill=INK + (225,), outline=ACCENT if outcome else ACCENT_DARK, width=2)
         d.text(((BJ_W - tw) / 2, cy - size * 0.62), text, font=font, fill=color)
 
 
@@ -781,7 +782,7 @@ def render_lobby() -> bytes:
     d = ImageDraw.Draw(img, "RGBA")
     for y in range(110):                                 # 아래쪽만 어둡게 눌러 글자가 읽히게
         d.line([(0, LOBBY_H - 110 + y), (LOBBY_W, LOBBY_H - 110 + y)], fill=INK + (int(215 * (y / 110) ** 0.8),))
-    d.text((30, LOBBY_H - 92), "악귀 도박장", font=_font("bold", 42), fill=GOLD, stroke_width=3, stroke_fill=INK)
+    d.text((30, LOBBY_H - 92), "악귀 도박장", font=_font("bold", 42), fill=ACCENT, stroke_width=3, stroke_fill=INK)
     d.text((33, LOBBY_H - 38), "슬롯 · 하이로우 · 블랙잭", font=_font("regular", 20), fill=TEXT,
            stroke_width=2, stroke_fill=INK)
     return _jpeg(img)

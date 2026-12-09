@@ -16,9 +16,12 @@
 ⚠️ 크기는 `utils/casino_art.py`의 `BJ_W/BJ_H`·`CARD_W/CARD_H`와 맞물려 있어요
    (`scripts/test_casino_art.py`가 같이 봐요).
 
-📁 원본(1024px PNG, 7장 ≈ 10MB)은 저장소에 없어요. 상위 폴더 `악귀봇프로젝트/도박장그림/원본/`에
+📁 원본은 저장소에 없어요. 지금 쓰는 건 상위 폴더 `악귀봇프로젝트/도박장그림/원본_발로란트/`
+   (2026-12-09, 발로란트 네온 테마)이고, 옛 보라+금 카지노판은 `도박장그림/원본/`에 남아 있어요.
    **한글 이름**(`폭탄.png` · `도박장_배경.png` …)으로 보관해요 — 아래 `SOURCE_NAMES`가 짝을 알아요.
-   화풍: Higgsfield Nano Banana 2, "애니 게임 아이템 아이콘 · 보라+금 카지노" 프롬프트.
+   화풍: Higgsfield GPT Image 2.6, 남색+빨강(#FF4655)+청록 네온. 심볼 4개는 2×2 격자 한 장
+   (`_심볼_격자.png`, 밝은 회색 배경)으로 뽑아 잘랐어요 — 윗줄은 소총 총구가 가운데를 넘어서 x=460에서 나눴어요.
+   그림 위 글자·테두리 색은 `utils/casino_art.py` 맨 위 상수(ACCENT·INK·PANEL…)가 정해요.
 """
 import os
 import sys
@@ -36,7 +39,7 @@ SYMBOL_SIZE = 256
 HALL_SIZE = (800, 450)
 FELT_SIZE = (640, 400)          # = casino_art.BJ_W, BJ_H
 CARDBACK_SIZE = (172, 244)      # = casino_art.CARD_W, CARD_H 의 2배
-CARDBACK_TRIM = 0.025           # 원본 네 귀퉁이의 둥근 모서리 밖 여백을 잘라내요
+CARDBACK_TRIM = 0.0             # 발로란트판(12/9)은 테두리가 가장자리에 붙어 있어 자르지 않아요
 # 결과 이름 → 보관 폴더의 원본 이름. 원본은 사람이 보는 폴더라 한글로 둬요(둘 다 받아요).
 SOURCE_NAMES = {
     "sym_bomb": "폭탄", "sym_gun": "총", "sym_shield": "방패", "sym_diamond": "다이아",
