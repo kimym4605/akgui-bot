@@ -110,14 +110,17 @@ def best_win_streak(matches: list, name: str, tag: str) -> int:
 #    경우까지 전부 완료로 잡혀서 **공짜로 깨져요.** 반드시 아래처럼 실제로 행동이
 #    성립한 지점에서 불러야 해요.
 # ------------------------------------------------------------------
-async def _send_private(where, content: str) -> bool:
+async def _send_private(where, content: str, user_id: int | None = None) -> bool:
     """미션 완료 알림을 **본인에게만** 보여줘요 (2026-11-08 사용자 요청: 채팅창이 혼잡해져서).
 
     - `Interaction`이면 나만 보이는(ephemeral) followup으로 보내요.
       🚨 **응답이 아직 안 된 상호작용엔 아무것도 안 보내요.** 여기서 `response`를 써버리면
          호출한 쪽(출석·낚시·도박)의 본 응답이 "이미 응답함"으로 터져요. 지금 호출부는
          전부 defer를 먼저 하니 실제로는 거의 안 걸려요.
-    - 그 밖(테스트용 가짜 채널 등)은 예전처럼 `.send`예요.
+    - 🔒 **채널이 넘어오면 채널에 올리지 않고 본인 DM으로** 보내요 (2026-12-09 사용자 요청
+      "미션완료는 개인으로"). 파티 방 자동 개설·노래방·`/미션`의 발로 확인처럼 상호작용을
+      못 넘기는 경로가 남아서 모두에게 보이는 알림이 새고 있었어요. DM을 막은 사람은 조용히
+      넘어가요(코인은 이미 들어갔고 `/미션`에서 보여요).
     """
     # 덕 타이핑으로 봐요(테스트의 가짜 Interaction도 같은 길을 타게).
     if hasattr(where, "followup") and hasattr(where, "response"):
@@ -126,7 +129,16 @@ async def _send_private(where, content: str) -> bool:
             return False
         await where.followup.send(content, ephemeral=True)
         return True
-    await where.send(content, allowed_mentions=discord.AllowedMentions.none())
+    guild = getattr(where, "guild", None)
+    member = guild.get_member(user_id) if guild is not None and user_id is not None else None
+    if member is None:
+        log.info("미션 알림 생략: 받을 사람을 못 찾음 (user=%s)", user_id)
+        return False
+    try:
+        await member.send(content)
+    except discord.HTTPException:
+        log.info("미션 알림 DM 실패(DM 차단 등) (user=%s)", user_id)
+        return False
     return True
 
 
@@ -181,6 +193,7 @@ async def complete(user_id: int, key: str, channel=None):
             f"🎯 {rarity['emoji']} **{info['title']}** 미션 완료! "
             f"악귀코인 **+{reward}개** (보유 {balance}개) · 남은 미션은 `/미션`"
             f"{bonus_line}",
+            user_id,
         )
     except discord.HTTPException:
         # 알림 실패로 코인 지급을 되돌리진 않아요. 코인은 이미 들어갔어요.

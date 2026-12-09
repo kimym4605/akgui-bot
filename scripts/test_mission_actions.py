@@ -359,17 +359,33 @@ _patch_outside_mission()
 private_sent: list = []
 
 
-class FakeChannel:
+public_sent: list = []   # 🚨 채널(모두에게 보이는 곳)에 올라간 것 — 미션 알림은 여기 오면 안 돼요
+
+
+class _FakeDMUser:
     async def send(self, content=None, **kw):
-        sent.append(content)
+        sent.append(content)     # 🔒 2026-12-09부터 채널이 넘어오면 본인 DM으로 가요
+
+
+class _FakeGuild:
+    def get_member(self, uid):
+        return _FakeDMUser()
+
+
+class FakeChannel:
+    guild = _FakeGuild()
+
+    async def send(self, content=None, **kw):
+        public_sent.append(content)
 
 
 class FakeInter:
     """미션 훅이 쓰는 것만 - `user.id` · `channel`. user는 Member가 아니라 비성인이에요."""
 
     def __init__(self, uid):
-        self.user = type("U", (), {"id": uid, "bot": False})()
+        self.user = type("U", (), {"id": uid, "bot": False, "display_name": f"유저{uid}"})()
         self.channel = FakeChannel()
+        self.guild = None   # 🏷️ /출석이 서버 태그를 보려고 읽어요(2026-12-09) — 없으면 태그 보너스 없음
         # 🔒 미션 완료 알림은 본인만 보이게(ephemeral followup) 가요 (2026-11-08).
         self.followup = type("F", (), {"send": _mk_async(
             # 클래스 속성이라 self가 앞에 붙어요 → 마지막 위치 인자가 본문이에요.
@@ -450,7 +466,7 @@ handler = attend_cog.Attendance.do_attend.callback
 
 install_doc(9101, ["attend_check", "use_map", "use_rank"])
 granted.clear()
-attend_service.attend = _mk_async(lambda uid: (True, {
+attend_service.attend = _mk_async(lambda uid, **_k: (True, {
     "coin": 10, "coinGain": 1, "streak": 3, "streakBonus": 0, "weeklyBonus": 0,
 }))
 asyncio.run(handler(cog, FakeInter(9101)))
@@ -459,7 +475,7 @@ check("📅 출석에 성공하면 출석 미션이 완료된다",
 
 # 🚨 **이미 출석한 사람이 다시 쳐도** 명령어는 정상 종료돼요 - 그때 올라가면 공짜 1코인이에요
 install_doc(9102, ["attend_check", "use_map", "use_rank"])
-attend_service.attend = _mk_async(lambda uid: (False, {"coin": 10, "streak": 3}))
+attend_service.attend = _mk_async(lambda uid, **_k: (False, {"coin": 10, "streak": 3}))
 asyncio.run(handler(cog, FakeInter(9102)))
 check("🚨 이미 출석했으면 미션이 안 올라간다 (공짜 완료 방지)",
       "attend_check" not in done_of(9102), str(done_of(9102)))
@@ -729,6 +745,8 @@ _g = [(a, r) for u, a, r in granted if u == "9800"]
 check("마지막 미션을 깨면 보상 + 완주 보너스가 나간다",
       _g == [(mission_store.reward_of("use_myshop"), "미션:use_myshop"), (_B, "미션완주")], str(_g))
 check("알림에 완주 보너스가 적힌다", any(f"+{_B}개" in (s or "") and "완주" in (s or "") for s in sent), str(sent))
+check("🔒 채널이 넘어와도 미션 완료는 채널이 아니라 본인 DM으로 간다 (2026-12-09)",
+      public_sent == [] and sent, f"채널={public_sent} DM={sent}")
 
 install_doc(9801, ["use_rank", "use_map", "use_myshop"])
 granted.clear()

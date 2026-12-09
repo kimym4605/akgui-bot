@@ -433,8 +433,8 @@ async def check_commands():
     await bot.load_extension("cogs.casino")
     group = bot.tree.get_command("도박")
     subs = {c.name: c for c in group.commands}
-    check("하위 명령 5개",
-          sorted(subs) == sorted(["슬롯", "하이로우", "블랙잭", "현황", "한도늘리기"]),
+    check("하위 명령 6개 (⚔️ 대결 2026-12-09)",
+          sorted(subs) == sorted(["슬롯", "하이로우", "블랙잭", "대결", "현황", "한도늘리기"]),
           str(sorted(subs)))
     for name, cmd in subs.items():
         check(f"/도박 {name} 에 체크가 붙어 있다", len(cmd.checks) >= 1, f"{len(cmd.checks)}개")

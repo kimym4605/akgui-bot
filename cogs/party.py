@@ -431,6 +431,11 @@ class Party(commands.Cog):
         except Exception:
             log.exception("📣 파티 만료 루프 오류")
 
+    @expire_loop.error
+    async def expire_error(self, exc: BaseException):
+        log.error("📣 파티 만료 루프가 멈췄어요 - 다시 시작해요", exc_info=exc)
+        self.expire_loop.restart()
+
     async def _expire_due(self):
         for doc in await party_store.due_expired():
             ended = await party_store.set_status(doc["_id"], "open", "expired")

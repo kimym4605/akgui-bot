@@ -125,11 +125,26 @@ from utils import coin_wallet, mission_store  # noqa: E402
 
 
 class FakeChannel:
+    """🔒 2026-12-09부터 미션 완료는 채널에 안 올리고 **본인 DM**으로 가요.
+    `sent` = 그 DM 기록, `public` = 채널에 올라간 것(늘 비어 있어야 해요)."""
+
     def __init__(self):
         self.sent = []
+        self.public = []
+        outer = self
+
+        class _Member:
+            async def send(self, content=None, **kwargs):
+                outer.sent.append((content, kwargs))
+
+        class _Guild:
+            def get_member(self, uid):
+                return _Member()
+
+        self.guild = _Guild()
 
     async def send(self, content=None, **kwargs):
-        self.sent.append((content, kwargs))
+        self.public.append((content, kwargs))
 
 
 class FakeUser:
@@ -169,14 +184,8 @@ async def _async(value):
 asyncio.run(notify_prefs.set_enabled(10, "mission_channel", True))
 ch = FakeChannel()
 asyncio.run(cog._complete(10, "use_rank", ch))
-check("켠 사람에겐 채널 알림이 간다", len(ch.sent) == 1, str(ch.sent))
-if ch.sent:
-    mentions = ch.sent[0][1].get("allowed_mentions")
-    check(
-        "핑은 안 쏜다 (allowed_mentions.none)",
-        mentions is not None and mentions.users is False,
-        repr(mentions),
-    )
+check("켠 사람에겐 알림이 **본인 DM**으로 간다", len(ch.sent) == 1, str(ch.sent))
+check("🔒 채널엔 아무것도 안 올라간다 (2026-12-09 미션완료는 개인으로)", ch.public == [], str(ch.public))
 
 asyncio.run(notify_prefs.set_enabled(11, "mission_channel", False))
 ch2 = FakeChannel()
