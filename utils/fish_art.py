@@ -35,6 +35,7 @@ def art_path(key: str) -> Path | None:
 
 # ── 도감 ──────────────────────────────────────────────────────────────
 TILE = 150           # 칸 크기
+DEX_COLS = 8         # 한 줄 최대 칸 수 (넘치면 같은 등급이 다음 줄로)
 GAP = 12
 PAD = 28
 LABEL_W = 110        # 왼쪽 등급 이름 칸
@@ -94,9 +95,12 @@ def render_dex(dex: dict[str, int], title: str = "낚시 도감",
     `dexmax` = `{key: 잡아본 최대 치수}` — 왕관 기준(`fish_data.is_crown`)을 넘은 칸에 👑을 그려요."""
     from utils.fish_data import is_crown
     dexmax = dexmax or {}
-    cols = max(len(FISH[g]) for g in GRADE_ORDER)
+    # 📐 한 줄 최대 `DEX_COLS`칸 — 넘치면 같은 등급이 **다음 줄로** 이어져요(2026-12-10, 36종).
+    #    한 줄로 늘이면 그림 폭이 커져서 디스코드에서 칸이 작게 보여요.
+    rows_of = {g: max(1, -(-len(FISH[g]) // DEX_COLS)) for g in GRADE_ORDER}
+    cols = min(DEX_COLS, max(len(FISH[g]) for g in GRADE_ORDER))
     width = PAD * 2 + LABEL_W + cols * TILE + (cols - 1) * GAP
-    height = HEADER_H + PAD + len(GRADE_ORDER) * (TILE + 30 + GAP) + PAD
+    height = HEADER_H + PAD + sum(rows_of.values()) * (TILE + 30 + GAP) + PAD
     img = Image.new("RGBA", (width, height), BG)
     d = ImageDraw.Draw(img)
 
@@ -120,7 +124,10 @@ def render_dex(dex: dict[str, int], title: str = "낚시 도감",
         accent = _rgb(g["color"])
         d.text((PAD, y + TILE // 2 - 18), grade, font=_font("bold", 30), fill=accent)
         x = PAD + LABEL_W
-        for f in FISH[grade]:
+        for i, f in enumerate(FISH[grade]):
+            if i and i % DEX_COLS == 0:          # 다음 줄로
+                x = PAD + LABEL_W
+                y += TILE + 30 + GAP
             key, n = f["key"], int(dex.get(f["key"]) or 0)
             seen = n > 0
             crown = seen and is_crown(key, dexmax.get(key))
@@ -183,10 +190,11 @@ TANK_WATER = (26, 114, TANK_W - 26, 604)      # 물고기가 헤엄치는 범위
 TANK_PX = {"전설": 214, "대물": 176, "희귀": 132, "일반": 100}   # 등급별 기본 크기(px)
 TANK_PER_SPECIES = 3
 TANK_FILL = 0.42             # 물 넓이 중 물고기 칸(정사각형 기준)이 차지해도 되는 몫
-TANK_MAX_SPRITES = 26
+# 🚨 종마다 대표 1마리는 **반드시** 그려요 → 상한은 종 수보다 작으면 안 돼요(2026-12-10 36종으로 늘며 올림).
+TANK_MAX_SPRITES = max(26, len(BY_KEY))
 TANK_MIN_SCALE, TANK_MAX_SCALE = 0.6, 1.45
 TANK_FOLLOWER = 0.84         # 따라다니는 놈은 대표보다 작게
-TANK_BOTTOM = frozenset({"f03", "f07", "f15", "f16", "f24"})     # 바닥에 붙어 사는 종
+TANK_BOTTOM = frozenset({"f03", "f07", "f15", "f16", "f24", "f40"})     # 바닥에 붙어 사는 종
 TANK_LABEL_H = 28
 TANK_TIGHT, TANK_PACKED = 10, 15   # 종 수가 이만큼 넘으면 이름표를 줄여요 (render_tank 참고)
 TANK_TRIES = 70              # 자리 후보를 몇 번 뽑아볼지 (제일 덜 겹치는 자리를 골라요)

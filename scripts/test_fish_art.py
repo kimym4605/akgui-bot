@@ -57,8 +57,10 @@ check("PNG로 그려진다", im.format == "PNG" and im.width > 800, f"{im.format
 check("8MB(디스코드 첨부 한도)보다 한참 작다", len(png) < 2_000_000, f"{len(png)} bytes")
 png_all = fish_art.render_dex({k: 1 for k in BY_KEY})
 check("전 종을 잡은 도감도 그려진다", len(png_all) > 10_000)
-check("한 줄 최대 8칸 (넘으면 그림 폭이 디스코드에서 너무 작아져요)",
-      max(len(FISH[g]) for g in GRADE_ORDER) <= 8, str({g: len(FISH[g]) for g in GRADE_ORDER}))
+# 2026-12-10: 종이 늘어 한 등급이 8칸을 넘으면 **줄을 바꿔요** → 그림 폭이 8칸을 넘지 않는지 봐요.
+_w8 = fish_art.PAD * 2 + fish_art.LABEL_W + 8 * fish_art.TILE + 7 * fish_art.GAP
+check("그림 폭이 8칸 이하 (넘으면 디스코드에서 칸이 너무 작아져요)",
+      Image.open(io.BytesIO(png_all)).width <= _w8, f"{Image.open(io.BytesIO(png_all)).size} 한도 {_w8}")
 
 print("[4] 잡은 기록 두 경로 모두 도감을 올린다")
 src = open(os.path.join(BOT_DIR, "utils", "fishing_store.py"), encoding="utf-8").read()
