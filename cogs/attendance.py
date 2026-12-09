@@ -30,7 +30,8 @@ def _fallback_embed(user: discord.abc.User, data: dict) -> discord.Embed:
     if data.get("title"):
         embed.description = f"「{data['title']}」"
     embed.add_field(name="VALORANT", value=data.get("tier") or "티어 미확인", inline=True)
-    embed.add_field(name="악귀코인", value=f"{data['coin']:,}개", inline=True)
+    embed.add_field(name="악귀코인", value=(f"{data['coin']:,}개" if data.get("coin") is not None else "비공개"),
+                    inline=True)
     embed.add_field(
         name="내전 전적",
         value=(f"{record['wins']}승 {record['losses']}패 (승률 {record['win_rate']:.0f}%)"
@@ -443,15 +444,26 @@ def build_profile_view(user_id: int) -> discord.ui.View:
     return view
 
 
-async def send_profile_card(interaction: discord.Interaction, target: discord.abc.User):
+async def send_profile_card(interaction: discord.Interaction, target: discord.abc.User,
+                            *, ephemeral: bool = False):
     """악귀 프로필 카드를 그려서 보내요. `/프로필`과 `/악귀프로필`이 같이 써요.
 
+    🖱️ 우클릭 메뉴 '프로필 보기'(`cogs/context_menus.py`)도 써요 — 그땐 `ephemeral=True`.
+    🔒 **남의 카드**(target ≠ 누른 사람)면 2026-09-29 결정(잔액은 본인만)을 지켜서
+       - 코인 칸은 "비공개"로 그려요(`data["coin"] = None`)
+       - 업적 판정을 안 해요(남이 눌렀는데 그 사람 업적이 열리고 축하 문구가 나한테 뜨면 이상해요)
+       - 📋 자세히 보기 메뉴를 안 붙여요(어차피 카드 주인만 쓸 수 있어요)
+
     ⚠️ 이 함수를 부르기 전에 반드시 `defer()`가 끝나 있어야 해요."""
-    data = await profile_service.collect(target)
+    is_owner = target.id == interaction.user.id
+    data = await profile_service.collect(target, evaluate_achievements=is_owner)
+    if not is_owner:
+        data["coin"] = None
+        data["newly_unlocked"] = []
     avatar = await profile_service.avatar_for(target)
     png = await profile_card.render_card(data, avatar)
 
-    view = build_profile_view(target.id)
+    view = build_profile_view(target.id) if is_owner else discord.utils.MISSING
     content = None
 
     # 카드를 보는 것만으로 밀린 업적이 열려요. 열렸으면 같이 알려줘야 코인이 왜 늘었는지 알죠.
@@ -468,11 +480,11 @@ async def send_profile_card(interaction: discord.Interaction, target: discord.ab
     # 재시작돼도 custom_id만으로 되살아나니까 `view.message`를 기억하지 않아요.
     if png is None:
         await interaction.followup.send(
-            content=content, embed=_fallback_embed(target, data), view=view
+            content=content, embed=_fallback_embed(target, data), view=view, ephemeral=ephemeral
         )
     else:
         file = discord.File(io.BytesIO(png), filename=f"agwi_profile_{target.id}.png")
-        await interaction.followup.send(content=content, file=file, view=view)
+        await interaction.followup.send(content=content, file=file, view=view, ephemeral=ephemeral)
 
 
 TIER_BACKFILL_KEY = "attend_tier_backfill_v1"

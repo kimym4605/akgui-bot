@@ -30,7 +30,7 @@ os.environ["BIRTHDAY_DB_NAME"] = "agwi_profile_test"
 os.environ["PORT"] = "0"                                 # 작전판 웹 서버: 빈 포트 아무거나(다른 테스트와 안 겹치게)
 
 LIMIT = 100          # 디스코드 전역 슬래시 명령어 한도
-MENU_LIMIT = 5       # 우클릭 메뉴(메시지·사용자) 종류별 한도
+MENU_LIMIT = 15      # 우클릭 메뉴(메시지·사용자) 종류별 한도 — 2026-03-03 디스코드가 5 → 15로 올림(개발자 변경 기록)
 
 # ---- 로컬에 없는 것 흉내 (세는 데는 필요 없어요) ----
 import zoneinfo  # noqa: E402

@@ -610,6 +610,7 @@ class Rank(commands.Cog):
         *,
         ephemeral: bool = False,
         mode: str = MODE_AUTO,
+        subject: discord.abc.User | None = None,
     ) -> bool:
         """전적 리포트를 만들어 보내요. **리포트(임베드)가 나갔으면 True**, 안내·오류로 끝나면 None이에요
         (`/전적`이 미션을 올릴지 이걸로 정해요). `/전적` 명령과 **`/프로필` 카드의 🎯 버튼**이 같이 써요.
@@ -627,6 +628,12 @@ class Rank(commands.Cog):
         mode=MODE_UNRATED면 일반전만 모아서 보여줘요. 🚨 그 기록은 **보여주기만** 하고
         상위 % 표본·주간 악귀력·포지션 역할에는 안 넣어요(이유는 `MODE_AUTO` 위 주석)."""
         unrated_only = mode == MODE_UNRATED
+        # 🖱️ `subject` = **누구의 등록 계정을 볼지**(2026-12-09 우클릭 메뉴 '전적 보기').
+        #    비우면 누른 사람 본인. 남을 볼 땐 `is_self_query`를 꺼서 역할·지역·주간 악귀력을
+        #    **하나도 저장하지 않아요**(남이 눌렀는데 그 사람 역할이 바뀌면 안 되니까요).
+        #    공개를 끈 사람인지는 부르는 쪽(context_menus)이 먼저 봐요.
+        owner = subject or interaction.user
+        viewing_other = owner.id != interaction.user.id
         # 이 함수 안의 followup.send는 전부 이 헬퍼를 거쳐요(ephemeral을 빠뜨리지 않으려고요).
         async def reply(*args, **kwargs):
             kwargs.setdefault("ephemeral", ephemeral)
@@ -638,7 +645,10 @@ class Rank(commands.Cog):
             return
 
         # 계정을 등록 안 했으면 닉네임/태그를 입력했어도 일단 등록부터 유도해요.
-        account = get_account(interaction.user.id)
+        account = get_account(owner.id)
+        if account is None and viewing_other:
+            await reply(f"{owner.display_name}님은 아직 라이엇 계정을 등록하지 않았어요.", ephemeral=True)
+            return
         if account is None:
             await reply(
                 "아직 라이엇 계정이 등록되어 있지 않아요.\n"
@@ -653,7 +663,7 @@ class Rank(commands.Cog):
 
         # 티어 역할 자동 갱신은 "본인이 등록해둔 계정"을 조회할 때만 적용돼요.
         # (안 그러면 남의 닉네임을 검색해서 그 사람 티어 역할을 그대로 받아가는 악용이 가능해져요)
-        is_self_query = is_matching_account(interaction.user.id, 닉네임, 태그)
+        is_self_query = not viewing_other and is_matching_account(interaction.user.id, 닉네임, 태그)
 
         # 🌏 지역은 **고른 값 > 등록해둔 값 > 마지막 기본값(kr)** 순이에요.
         #
@@ -661,7 +671,7 @@ class Rank(commands.Cog):
         #    (`No MMR data available for this user`)로 조용히 실패했고, `/프로필`의 🎯
         #    버튼처럼 **지역을 고를 수 없는 경로**에서는 아예 방법이 없었어요.
         region = 지역.value if 지역 else (
-            riot_account_store.get_region(interaction.user.id)
+            riot_account_store.get_region(owner.id)
             or riot_account_store.DEFAULT_REGION
         )
         match_count = 경기수 or DEFAULT_MATCH_COUNT

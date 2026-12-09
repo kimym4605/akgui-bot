@@ -46,7 +46,9 @@ TARGET_COGS = ["attendance", "achievement", "team", "rank", "betting", "mission"
                # ✅ 2026-12-05 신설. 📣 파티 구인 (명령어 없음, /패널로 박는 패널)
                "party",
                # ✅ 2026-11-26 신설. 🧭 /패널 — 패널 명령어 7개를 하나로(전역 100개 한도)
-               "panels"]
+               "panels",
+               # ✅ 2026-12-09 신설. 🖱️ 사람 우클릭 메뉴 5개 (아래 '우클릭 메뉴' 검사)
+               "context_menus"]
 NEW_COMMANDS = {"프로필", "업적", "내전전적", "주간랭킹", "내전시즌", "팀짜기", "팀보기",
                 "카드뽑기", "도감", "카드확률", "카드거래", "거래함", "낚시", "어항", "낚시도감", "물고기판매", "낚시왕",
                 "낚시확률", "도움", "서버리포트", "주간mvp", "배너갱신","건의", "건의처리", "건의목록", "음성레벨", "음성랭킹", "일정", "일정목록", "낚시대회",
@@ -119,6 +121,14 @@ async def main():
         if name not in registered:
             failed.append(f"/{name}")
         print(f"  {mark} /{name}")
+
+    # 🖱️ 우클릭 메뉴(2026-12-09): 5개가 **사람 메뉴**로 실렸는지 봐요.
+    from cogs.context_menus import MENU_NAMES
+    user_menus = {c.name for c in bot.tree.get_commands(type=discord.AppCommandType.user)}
+    print(f"\n사람 우클릭 메뉴: {sorted(user_menus)}")
+    for name in MENU_NAMES:
+        if name not in user_menus:
+            failed.append(f"우클릭 메뉴 '{name}'")
 
     # /프로필은 **본인 것만** 봐요. 남을 지정하는 옵션이 다시 생기면 잡아내요.
     profile_cmd = next((c for c in bot.tree.get_commands() if c.name == "프로필"), None)

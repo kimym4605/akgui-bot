@@ -100,49 +100,58 @@ class Coin(commands.Cog):
     @restrict_to_channel("coin")
     async def send(self, interaction: discord.Interaction, 상대: discord.Member, 개수: int):
         await interaction.response.defer()
+        await transfer_coins(interaction, 상대, 개수)
 
-        sender, receiver, amount = interaction.user, 상대, 개수
 
-        if receiver.bot:
-            await interaction.followup.send("봇에게는 코인을 보낼 수 없어요.", ephemeral=True)
-            return
-        if amount <= 0:
-            await interaction.followup.send("1개 이상만 보낼 수 있어요.", ephemeral=True)
-            return
-        if amount > MAX_TRANSFER:
-            await interaction.followup.send(
-                f"한 번에 보낼 수 있는 건 {MAX_TRANSFER}개까지예요.", ephemeral=True
-            )
-            return
+async def transfer_coins(interaction: discord.Interaction, receiver: discord.abc.User, amount: int,
+                         *, ephemeral: bool = False) -> bool:
+    """코인을 보내고 결과를 알려요. **보냈으면 True.** `/코인보내기`와 우클릭 메뉴 '코인 보내기'가 같이 써요.
 
-        ok, reason = await coin_wallet.transfer(sender.id, receiver.id, amount)
+    ⚠️ 부르기 전에 `defer()`가 끝나 있어야 해요(전부 followup으로 답해요).
+    `ephemeral=True`면 결과 임베드도 보낸 사람에게만 보여요(우클릭 메뉴 — 아무 채널에서나 눌려서요)."""
+    sender = interaction.user
 
-        if not ok:
-            messages = {
-                "self": "자기 자신에게는 보낼 수 없어요.",
-                "amount": "1개 이상만 보낼 수 있어요.",
-                "balance": (
-                    f"코인이 부족해요. 지금 **{await coin_wallet.get_balance(sender.id)}개** 갖고 있어요."
-                ),
-            }
-            await interaction.followup.send(messages.get(reason, "송금에 실패했어요."), ephemeral=True)
-            return
-
-        log.info("🪙 %s → %s 코인 %d개 송금", sender, receiver, amount)
-
-        embed = discord.Embed(
-            title="🪙 코인을 보냈어요!",
-            description=(
-                f"{sender.mention} → {receiver.mention}\n"
-                f"보낸 악귀코인: **{amount}개**\n"
-                f"내 잔액: **{await coin_wallet.get_balance(sender.id)}개**"
-            ),
-            color=0xF1C40F,
-        )
-        embed.set_thumbnail(url="attachment://coin.png")
+    if receiver.bot:
+        await interaction.followup.send("봇에게는 코인을 보낼 수 없어요.", ephemeral=True)
+        return False
+    if amount <= 0:
+        await interaction.followup.send("1개 이상만 보낼 수 있어요.", ephemeral=True)
+        return False
+    if amount > MAX_TRANSFER:
         await interaction.followup.send(
-            embed=embed, file=discord.File(COIN_IMAGE_PATH, filename="coin.png")
+            f"한 번에 보낼 수 있는 건 {MAX_TRANSFER}개까지예요.", ephemeral=True
         )
+        return False
+
+    ok, reason = await coin_wallet.transfer(sender.id, receiver.id, amount)
+
+    if not ok:
+        messages = {
+            "self": "자기 자신에게는 보낼 수 없어요.",
+            "amount": "1개 이상만 보낼 수 있어요.",
+            "balance": (
+                f"코인이 부족해요. 지금 **{await coin_wallet.get_balance(sender.id)}개** 갖고 있어요."
+            ),
+        }
+        await interaction.followup.send(messages.get(reason, "송금에 실패했어요."), ephemeral=True)
+        return False
+
+    log.info("🪙 %s → %s 코인 %d개 송금", sender, receiver, amount)
+
+    embed = discord.Embed(
+        title="🪙 코인을 보냈어요!",
+        description=(
+            f"{sender.mention} → {receiver.mention}\n"
+            f"보낸 악귀코인: **{amount}개**\n"
+            f"내 잔액: **{await coin_wallet.get_balance(sender.id)}개**"
+        ),
+        color=0xF1C40F,
+    )
+    embed.set_thumbnail(url="attachment://coin.png")
+    await interaction.followup.send(
+        embed=embed, file=discord.File(COIN_IMAGE_PATH, filename="coin.png"), ephemeral=ephemeral
+    )
+    return True
 
 
 async def setup(bot: commands.Bot):

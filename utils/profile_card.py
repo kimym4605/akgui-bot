@@ -633,7 +633,9 @@ def _render(data: dict, avatar_bytes: bytes | None) -> bytes:
     missions = int(data.get("mission_total") or 0)
     attend_total = int(data.get("attendance") or 0)
     chips = [
-        ("악귀코인", f"{data['coin']:,}", GOLD, ""),
+        # 🔒 남이 우클릭 메뉴로 볼 땐 `coin`이 None이에요(잔액은 본인만, 2026-09-29 결정 → 12-09 우클릭 메뉴).
+        ("악귀코인", f"{data['coin']:,}" if data.get("coin") is not None else "비공개",
+         GOLD if data.get("coin") is not None else TEXT_SUB, ""),
         ("이번 주 악귀력", f"{agwi:,.0f}" if agwi else "-", accent,
          (data.get("agwi_grade") or "") if agwi else ""),
         ("음성 레벨", f"Lv.{int(voice.get('level') or 0)}" if voice.get("minutes") else "-", VOICE_COLOR, ""),
