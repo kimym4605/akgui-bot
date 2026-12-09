@@ -314,6 +314,11 @@ class Assistant(commands.Cog):
         # ⒜ 멘션은 **어느 채널에서나** 받아요. 인텐트가 꺼져 있어도 디스코드가
         #    "봇을 멘션한 글"의 내용은 보내주기 때문에 이 길은 그대로 돼요.
         question = self._question_from_mention(message)
+        # 🚫 2026-12-09 사용자 결정: **❓봇에게-질문 채널 밖에선 멘션해도 답하지 않아요.**
+        #    일반 채팅에서 봇을 부르거나 봇 글에 답장(답장도 멘션으로 잡혀요)하면 AI 답이
+        #    끼어들어서 대화가 끊겼어요. 다른 채널에선 `/도움`을 쓰면 돼요.
+        if question is not None and not self._in_assistant_channel(message):
+            return
 
         # ⒝ 전용 채널에서는 멘션 없이 그냥 적어도 돼요(내용을 읽어야 하니 인텐트 필요).
         mentioned = question is not None

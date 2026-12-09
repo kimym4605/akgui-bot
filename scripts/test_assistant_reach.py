@@ -8,7 +8,8 @@
 그런데 닷새 뒤 `assistant_usage`가 **1건**이었어요. 기능이 아니라 **닿는 길**이 문제예요.
 그래서 두 길을 넣었고, 여기서 그 길이 막히지 않았는지 봐요.
 
-1. 🚨 **멘션하면 어디서든 답한다.** 멘션 판정이 틀리면 둘 중 하나가 나요 —
+1. 🚨 **멘션 판정이 정확하다.** (2026-12-09부터 멘션 답은 ❓봇에게-질문 채널 안에서만 —
+   `on_message`가 채널 밖 멘션을 걸러요. 여기서는 판정 함수만 봐요.) 멘션 판정이 틀리면 둘 중 하나가 나요 —
    아무 데서도 안 답하거나(지금과 같음), 반대로 **공지에 끼어들어요**(최악).
    특히 `@everyone`과 역할 멘션에 반응하면 안 돼요.
 2. 🚨 **막히는 자리에 버튼이 붙어 있다.** `utils/channel_check.py`의 거절 메시지에
@@ -93,6 +94,50 @@ for content, mentions, everyone, expected in CASES:
 check("🚨 역할 멘션엔 안 반응한다 (mentions는 사용자 멘션만 담는다)",
       cog._question_from_mention(
           _FakeMessage("<@&55555> 이거 봐줘", mentions=[])) is None)
+
+
+# ------------------------------------------------------------------
+print("\n⒜-2 🚫 ❓봇에게-질문 채널 밖 멘션엔 답하지 않는다 (2026-12-09)")
+import asyncio  # noqa: E402
+
+ASK_CH = 1561248262181359730
+replies: list = []
+
+
+class _Ch:
+    def __init__(self, cid):
+        self.id = cid
+
+    def typing(self):
+        class _T:
+            async def __aenter__(self):
+                return None
+
+            async def __aexit__(self, *a):
+                return False
+        return _T()
+
+
+class _Msg(_FakeMessage):
+    def __init__(self, content, cid):
+        super().__init__(content, mentions=[ME])
+        self.author = _FakeUser(1, "사람")
+        self.guild = object()
+        self.channel = _Ch(cid)
+
+    async def reply(self, *a, **k):
+        replies.append((a, k))
+
+
+async def _fake_answer(question, user_id):
+    return assistant.discord.Embed(description="답"), False
+
+cog._assistant_channel_id = lambda: ASK_CH
+cog.answer = _fake_answer
+asyncio.run(cog.on_message(_Msg(f"<@{BOT_ID}> 코인 어떻게 모아?", 1241914757859119187)))
+check("🚫 일반 채팅에서 멘션하면 답하지 않는다", replies == [], str(replies))
+asyncio.run(cog.on_message(_Msg(f"<@{BOT_ID}> 코인 어떻게 모아?", ASK_CH)))
+check("❓봇에게-질문 채널에서 멘션하면 답한다", len(replies) == 1, str(replies))
 
 
 # ------------------------------------------------------------------
