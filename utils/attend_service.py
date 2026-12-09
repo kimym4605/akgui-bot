@@ -55,6 +55,18 @@ def _days_ago_iso(days: int) -> str:
 #    늘어요(월 420 → 750, 당시 유통량 869). 소비처가 따라오지 못하면 여기 숫자를 먼저 낮추세요.
 STREAK_BONUS_TIERS = ((30, 2), (7, 1))   # (연속일 이상, 추가 코인) - 위에서부터 먼저 맞는 것 하나만
 WEEKLY_BONUS_EVERY = 7                   # 연속일이 이 배수가 되는 날
+# 🏷️ 서버 태그 보너스 (2026-12-09, 사용자 선택: 출석 때 +1). 우리 서버 태그를 이름 옆에 단 사람만.
+#    coin_log reason `출석:서버태그`로 따로 남겨서 몇 명이 받는지 셀 수 있어요.
+SERVER_TAG_BONUS = 1
+
+
+def wears_server_tag(user, guild_id: int | None) -> bool:
+    """이 사람이 **우리 서버 태그**를 이름 옆에 달고 있나요? (디스코드 '서버 태그' 기능)
+
+    인터랙션에 실려 오는 user 정보로 봐요(그 순간 값이라 따로 조회할 필요가 없어요)."""
+    pg = getattr(user, "primary_guild", None)
+    return bool(guild_id and pg is not None and getattr(pg, "identity_enabled", False)
+                and getattr(pg, "id", None) == guild_id)
 WEEKLY_BONUS_COIN = 3
 
 
@@ -230,10 +242,11 @@ async def status(user_id) -> dict:
     }
 
 
-async def attend(user_id) -> tuple[bool, dict]:
+async def attend(user_id, *, tag_bonus: bool = False) -> tuple[bool, dict]:
     """출석 처리. (오늘 처음인가, 정보)
 
-    정보에는 streak / attendance / coin(현재 잔액) / isTrainer 가 들어있어요."""
+    정보에는 streak / attendance / coin(현재 잔액) / isTrainer 가 들어있어요.
+    `tag_bonus=True`(서버 태그를 단 사람)면 `SERVER_TAG_BONUS`를 따로 더 줘요(`tagBonus`)."""
     is_trainer = await coin_wallet.is_trainer(user_id)
 
     if is_trainer:
@@ -264,6 +277,10 @@ async def attend(user_id) -> tuple[bool, dict]:
         info["coinGain"] = gain
         info["streakBonus"] = bonus
         info["weeklyBonus"] = weekly
+        if tag_bonus:
+            info["coin"] = await coin_wallet.add(user_id, SERVER_TAG_BONUS, reason="출석:서버태그")
+            info["coinGain"] = gain + SERVER_TAG_BONUS
+            info["tagBonus"] = SERVER_TAG_BONUS
     else:
         info["coin"] = await coin_wallet.get_balance(user_id)
 

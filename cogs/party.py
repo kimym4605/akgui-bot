@@ -27,7 +27,7 @@ from typing import NamedTuple
 import discord
 from discord.ext import commands, tasks
 
-from utils import party_store
+from utils import party_store, voice_status
 from utils.dynamic_room import _engine_from
 from utils.interaction_ack import ack
 
@@ -397,6 +397,10 @@ class Party(commands.Cog):
             return
 
         done = await party_store.set_status(doc["_id"], "launching", "done", room_id=room.id)
+        # 🔊 채널 이름 아래에 무슨 판인지(2026-12-09) — 들어가 보지 않아도 보여요. 실패해도 그만.
+        game = GAMES.get(claimed["game"])
+        if game is not None:
+            await voice_status.set_status(room, f"{game.emoji} {game.label} · {len(members)}명")
         moved, away = [], []
         for m in members:
             if m.voice and m.voice.channel and m.voice.channel.id != room.id:

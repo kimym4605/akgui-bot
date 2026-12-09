@@ -34,6 +34,7 @@ import yt_dlp
 from discord import app_commands
 from discord.ext import commands
 
+from utils import voice_status
 from utils.channel_check import get_allowed_channel_id
 
 log = logging.getLogger(__name__)
@@ -570,6 +571,7 @@ class Music(commands.Cog):
             return
         if guild.voice_client.is_playing() or guild.voice_client.is_paused():
             return
+        await voice_status.set_status(guild.voice_client.channel, None)   # 🔊 상태 글 지우기
         await guild.voice_client.disconnect(force=True)
         self.states.pop(guild_id, None)
 
@@ -607,6 +609,7 @@ class Music(commands.Cog):
         while True:
             if not state.queue:
                 state.current = None
+                await voice_status.set_status(voice_client.channel, None)   # 🔊 대기열이 비면 지워요
                 self._schedule_idle_leave(guild)
                 return
 
@@ -627,6 +630,8 @@ class Music(commands.Cog):
 
         state.stream_url = stream_url
         self._start_source(guild, state, track, stream_url)
+        # 🔊 채널 이름 아래에 지금 곡(2026-12-09). 실패해도 재생엔 영향 없어요.
+        await voice_status.set_status(voice_client.channel, f"🎵 {track.title}")
 
         if state.text_channel is not None:
             await state.text_channel.send(embed=_build_track_embed(track, status="🎶 지금 재생 중"))
@@ -919,6 +924,7 @@ class Music(commands.Cog):
         self._cancel_idle_timer(guild.id)
         state = self._get_state(guild.id)
         state.queue.clear()
+        await voice_status.set_status(voice_client.channel, None)   # 🔊 상태 글 지우기
         await voice_client.disconnect(force=True)
         self.states.pop(guild.id, None)
         await interaction.followup.send("🛑 재생을 멈추고 나갔어요.")
@@ -1040,6 +1046,7 @@ class Music(commands.Cog):
             self._cancel_idle_timer(guild.id)
             state = self._get_state(guild.id)
             state.queue.clear()
+            await voice_status.set_status(voice_client.channel, None)   # 🔊 상태 글 지우기
             await voice_client.disconnect(force=True)
             self.states.pop(guild.id, None)
             log.info(f"🎤 '{before.channel.name}'에 아무도 없어서 음악 재생을 멈추고 나갔어요.")

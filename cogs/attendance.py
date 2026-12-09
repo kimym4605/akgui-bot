@@ -584,7 +584,9 @@ class Attendance(commands.Cog):
 
         # 누구나 출석할 수 있어요. 코인이 어디에 쌓이는지(트레이너 문서 / 지갑)는
         # utils/attend_service.py가 알아서 골라줘요.
-        success, info = await attend_service.attend(interaction.user.id)
+        guild_id = interaction.guild.id if interaction.guild else None
+        wears_tag = attend_service.wears_server_tag(interaction.user, guild_id)
+        success, info = await attend_service.attend(interaction.user.id, tag_bonus=wears_tag)
 
         if not success:
             await interaction.followup.send(
@@ -626,6 +628,8 @@ class Attendance(commands.Cog):
             lines.append(f"　└ 🔥 연속 {streak}일 보너스 **+{info['streakBonus']}**")
         if info.get("weeklyBonus"):
             lines.append(f"　└ 📅 {attend_service.WEEKLY_BONUS_EVERY}일 개근 보너스 **+{info['weeklyBonus']}**")
+        if info.get("tagBonus"):
+            lines.append(f"　└ 🏷️ 서버 태그 보너스 **+{info['tagBonus']}**")
         lines.append(f"보유 악귀코인: **{info['coin']}개**")
         lines.append(f"🔥 연속 출석: **{streak}일째**")
         if info.get("usedProtect"):
@@ -651,6 +655,9 @@ class Attendance(commands.Cog):
         if nxt:
             lines.append(f"-# 📆 누적 {total}일 · 다음 메달 {attend_tier.medal(nxt)} "
                          f"**{nxt[1]}**까지 {nxt[0] - total}일")
+        if not wears_tag:
+            # 🏷️ 안 단 사람에게만 한 줄 — 다른 서버 태그를 단 사람이 바꿔 달 이유를 알려줘요.
+            lines.append(f"-# 🏷️ 우리 서버 태그를 이름 옆에 달면 출석 때 **+{attend_service.SERVER_TAG_BONUS}코인** 더!")
 
         embed = discord.Embed(
             title="✅ 출석 완료!",

@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import discord
 from discord import app_commands
@@ -221,12 +221,60 @@ class RsvpView(discord.ui.View):
             await interaction.followup.send(
                 "주최자만 취소할 수 있어요.", ephemeral=True)
             return
+        await unlink_discord_event(interaction.guild, doc)   # 🎟️ 서버 이벤트도 같이 지워요
         names = collect_names(interaction.guild, doc)
         try:
             # 취소된 일정은 버튼을 떼요(되살릴 방법이 없으니 눌러도 의미가 없어요).
             await interaction.message.edit(embed=build_embed(doc, names), view=None)
         except discord.HTTPException:
             pass
+
+
+# ── 🎟️ 디스코드 서버 이벤트 (2026-12-09) ─────────────────────────────
+# 일정이 생기면 서버 이벤트도 같이 만들어요. 멤버가 '관심 있음'을 누르면 시작할 때 **디스코드가**
+# 알려줘요(우리 30분 전 리마인더는 ✅ 참가자만 멘션). 참가 집계는 여전히 모집글 ✅ 버튼이 기준이에요.
+# 🚨 덤이에요 — 실패해도(권한·한도) 일정 자체는 그대로 둬요. CREATE_EVENTS 권한은 봇이 관리자라 있어요.
+DISCORD_EVENT_HOURS = 2                   # 이벤트 길이(외부 이벤트는 끝 시각이 꼭 있어야 해요)
+DISCORD_EVENT_MIN_LEAD = timedelta(minutes=10)   # 이보다 금방 시작하는 '지금 소집'은 안 만들어요
+
+
+async def link_discord_event(guild: discord.Guild | None, doc: dict | None, jump_url: str) -> None:
+    if guild is None or doc is None:
+        return
+    start = doc["startAt"]
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    if start - datetime.now(timezone.utc) < DISCORD_EVENT_MIN_LEAD:
+        return
+    channel = guild.get_channel(int(doc["channelId"]))
+    location = f"#{channel.name}" if channel is not None else "디스코드"
+    cap = f" (정원 {doc['capacity']}명)" if doc.get("capacity") else ""
+    try:
+        event = await guild.create_scheduled_event(
+            name=doc["title"][:100],
+            start_time=start,
+            end_time=start + timedelta(hours=DISCORD_EVENT_HOURS),
+            entity_type=discord.EntityType.external,
+            privacy_level=discord.PrivacyLevel.guild_only,
+            location=location[:100],
+            description=f"참가는 모집글의 ✅ 버튼으로 해 주세요{cap}\n{jump_url}"[:1000],
+            reason="📅 /일정",
+        )
+        await event_store.set_discord_event(doc["_id"], event.id)
+    except Exception as e:  # noqa: BLE001
+        log.warning("🎟️ 디스코드 이벤트 만들기 실패 (일정 %s): %s: %s", doc.get("_id"), type(e).__name__, e)
+
+
+async def unlink_discord_event(guild: discord.Guild | None, doc: dict | None) -> None:
+    """취소된 일정의 서버 이벤트를 지워요. 없거나 이미 지워졌으면 조용히 넘어가요."""
+    event_id = (doc or {}).get("discordEventId")
+    if guild is None or not event_id:
+        return
+    try:
+        event = guild.get_scheduled_event(int(event_id)) or await guild.fetch_scheduled_event(int(event_id))
+        await event.delete(reason="📅 일정 취소")
+    except Exception as e:  # noqa: BLE001
+        log.info("🎟️ 디스코드 이벤트 지우기 건너뜀 (%s): %s", event_id, type(e).__name__)
 
 
 class Events(commands.Cog):
@@ -308,6 +356,7 @@ class Events(commands.Cog):
             doc = await event_store.get(posted.id)
             names = collect_names(message.guild, doc)
             await posted.edit(content=None, embed=build_embed(doc, names), view=RsvpView())
+            await link_discord_event(message.guild, doc, posted.jump_url)
         except discord.HTTPException:
             # 🚨 안 풀면 그 모집글은 **영영** 일정이 못 돼요.
             await event_store.release_source(message.id)
@@ -356,6 +405,7 @@ class Events(commands.Cog):
         doc = await event_store.get(message.id)
         names = collect_names(interaction.guild, doc)
         await message.edit(content=None, embed=build_embed(doc, names), view=RsvpView())
+        await link_discord_event(interaction.guild, doc, message.jump_url)
 
     # ------------------------------------------------------------------
     @app_commands.command(name="일정목록", description="앞으로 잡힌 일정을 봐요.")

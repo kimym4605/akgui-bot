@@ -207,6 +207,15 @@ async def rsvp(message_id, user_id, going: bool) -> dict | None:
     return await asyncio.to_thread(_rsvp_sync, message_id, user_id, going)
 
 
+def _set_discord_event_sync(message_id, event_id) -> None:
+    _events.update_one({"_id": _mid(message_id)}, {"$set": {"discordEventId": str(event_id)}})
+
+
+async def set_discord_event(message_id, event_id) -> None:
+    """🎟️ 같이 만든 디스코드 서버 이벤트 id를 남겨요(취소할 때 같이 지우려고, 2026-12-09)."""
+    await asyncio.to_thread(_set_discord_event_sync, message_id, event_id)
+
+
 async def cancel(message_id, user_id) -> dict | None:
     return await asyncio.to_thread(_cancel_sync, message_id, user_id)
 
