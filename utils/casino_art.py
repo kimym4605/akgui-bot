@@ -609,7 +609,9 @@ def _bj_scene(kit: _BjKit, rows: list[tuple[int, str, list[BjCard]]], *, note: s
 
 
 def _blackjack_image(dealer: list[int], player: list[int], *, dealer_suits: list[str], player_suits: list[str],
-                     reveal: bool, note: str = "", outcome: int | None = None, bet: int | None = None) -> Image.Image:
+                     reveal: bool, note: str = "", outcome: int | None = None, bet: int | None = None,
+                     labels: tuple[str, str] = ("딜러", "나")) -> Image.Image:
+    """`labels` = (위 줄, 아래 줄) 이름표. ⚔️ 블랙잭 대결(2026-12-09)은 두 사람 이름을 넣어요(4글자까지 보여요)."""
     """블랙잭 테이블. `reveal=False`면 딜러의 둘째 장부터 뒤집어 둬요(합계도 첫 장만 세요).
 
     🚨 뒤집힌 카드는 **숫자·무늬를 아예 읽지 않아요**(뒷면 그림만 얹어요). 그림에서 패가 새면
@@ -626,9 +628,16 @@ def _blackjack_image(dealer: list[int], player: list[int], *, dealer_suits: list
                 out.append((x0 + i * step, rank, _suit_at(suits, i), 1.0))
         return out
 
-    rows = [(BJ_ROW_DEALER, "딜러", lay(dealer, dealer_suits, None if reveal else 1)),
-            (BJ_ROW_PLAYER, "나", lay(player, player_suits, None))]
+    top, bottom = (_clip_label(t) for t in labels)
+    rows = [(BJ_ROW_DEALER, top, lay(dealer, dealer_suits, None if reveal else 1)),
+            (BJ_ROW_PLAYER, bottom, lay(player, player_suits, None))]
     return _bj_scene(_BjKit(), rows, note=note, outcome=outcome, bet=bet)
+
+
+def _clip_label(name: str, limit: int = 4) -> str:
+    """이름표 칸(가로 ~100px)에 들어가게 줄여요. 넘치면 끝에 …"""
+    name = _clean(name) or "?"
+    return name if len(name) <= limit else name[:limit - 1] + "…"
 
 
 def _bj_overlay(img: Image.Image, d: ImageDraw.ImageDraw, *, note: str, outcome: int | None,
@@ -790,7 +799,7 @@ def render_lobby() -> bytes:
     for y in range(110):                                 # 아래쪽만 어둡게 눌러 글자가 읽히게
         d.line([(0, LOBBY_H - 110 + y), (LOBBY_W, LOBBY_H - 110 + y)], fill=INK + (int(215 * (y / 110) ** 0.8),))
     d.text((30, LOBBY_H - 92), "악귀 도박장", font=_font("bold", 42), fill=ACCENT, stroke_width=3, stroke_fill=INK)
-    d.text((33, LOBBY_H - 38), "슬롯 · 하이로우 · 블랙잭", font=_font("regular", 20), fill=TEXT,
+    d.text((33, LOBBY_H - 38), "슬롯 · 하이로우 · 블랙잭 · 대결", font=_font("regular", 20), fill=TEXT,
            stroke_width=2, stroke_fill=INK)
     return _jpeg(img)
 

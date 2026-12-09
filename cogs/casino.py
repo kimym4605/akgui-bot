@@ -782,6 +782,30 @@ class Casino(commands.Cog):
             )
 
     # ------------------------------------------------------------------
+    # ⚔️ 블랙잭 대결 (2026-12-09) → utils/casino_duel.py. `/도박` 그룹 안이라 전역 슬래시 수는 그대로예요.
+    @group.command(name="대결", description="다른 사람과 번갈아 뽑는 블랙잭 대결. 이기면 판돈의 90%")
+    @app_commands.describe(금액=f"한 사람당 거는 코인 ({MIN_BET}코인부터, 내 한 판 한도까지)",
+                           상대="대결할 사람 (비우면 아무나 먼저 받는 사람)")
+    @restrict_to_channel("casino")
+    @adult_only()
+    async def duel(self, interaction: discord.Interaction, 금액: int, 상대: discord.Member | None = None):
+        if 상대 is not None and (상대.bot or 상대.id == interaction.user.id):
+            await interaction.response.send_message("봇이나 자기 자신과는 대결할 수 없어요.", ephemeral=True)
+            return
+        await interaction.response.defer()
+        ok, error, limit_reached = await take_bet(interaction, 금액)
+        if not ok:
+            await send_bet_error(interaction, error, limit_reached)
+            return
+        from utils import casino_duel
+        try:
+            await casino_duel.open_challenge(interaction, 금액, 상대)
+        except discord.HTTPException:
+            await refund_bet(interaction.user.id, 금액)
+            log.exception("⚔️ 대결 신청 글을 못 올렸어요 — 판돈·한도 환불 (user=%s)", interaction.user.id)
+            await interaction.followup.send("⚠️ 대결 신청에 실패했어요. **판돈과 한도는 돌려드렸어요.**", ephemeral=True)
+
+    # ------------------------------------------------------------------
     @group.command(name="한도늘리기",
                    description="한 판에 걸 수 있는 금액을 코인으로 올려요. (영구)")
     @adult_only()
@@ -892,7 +916,8 @@ class Casino(commands.Cog):
                 f"두 개 일치 본전 · 세 개 일치 {games.SLOT_SYMBOLS[0][1]}~{games.SLOT_SYMBOLS[-1][1]}배\n"
                 f"🎲 하이로우 **{games.highlow_rtp() * 100:.0f}%** — "
                 f"{games.HIGHLOW_LOW_MAX + 1}~{games.HIGHLOW_HIGH_MIN - 1}은 하우스 몫\n"
-                f"🃏 블랙잭 **약 93%** — 딜러와 번갈아 뽑기, 무승부는 반환, 블랙잭은 {games.BJ_BLACKJACK_PAYOUT}배"
+                f"🃏 블랙잭 **약 93%** — 딜러와 번갈아 뽑기, 무승부는 반환, 블랙잭은 {games.BJ_BLACKJACK_PAYOUT}배\n"
+                f"⚔️ 대결 **90%** — 사람끼리, 이긴 사람이 판돈의 90% (`/도박 대결`)"
             ),
             inline=False,
         )
