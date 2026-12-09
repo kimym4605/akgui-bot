@@ -676,20 +676,22 @@ def _ease_out(t: float) -> float:
 
 def _bj_anim_build(dealer: list[int], player: list[int], *, dealer_suits: list[str], player_suits: list[str],
                    shown_dealer: int, shown_player: int, reveal: bool, note: str = "",
-                   outcome: int | None = None, bet: int | None = None
+                   outcome: int | None = None, bet: int | None = None, dealer_open: bool = False
                    ) -> tuple[list[Image.Image], list[int], Image.Image]:
     """(GIF 프레임들(P), 프레임별 시간, 마지막 정지 그림(RGB)).
 
     `shown_*` = 지난 화면에 **이미 놓여 있던** 장 수예요(그건 처음부터 놓인 채로 시작해요).
     둘 다 0이면 첫 배분(나 → 딜러 → 나 → 딜러(엎어서)) 순서로 날아와요.
-    `reveal=True`면 딜러 엎은 카드를 뒤집고, 딜러가 더 받은 카드도 날아와요."""
+    `reveal=True`면 딜러 엎은 카드를 뒤집고, 딜러가 더 받은 카드도 날아와요.
+    🔄 `dealer_open=True`(2026-12-09 번갈아 뽑기): 딜러 카드는 **엎은 장이 없어요.** 첫 배분은
+       나 → 딜러 → 나(딜러 1장), 그 뒤 딜러 카드도 늘 앞면으로 날아와요(`reveal`과 상관없이)."""
     kit = _BjKit()
     hands = {"d": dealer, "p": player}
     suits = {"d": dealer_suits, "p": player_suits}
     row_y = {"d": BJ_ROW_DEALER, "p": BJ_ROW_PLAYER}
     # 줄마다 놓인 카드: [x, 앞면 정도]
     placed: dict[str, list[list[float]]] = {"d": [], "p": []}
-    for key, n, hidden_from in (("p", shown_player, None), ("d", shown_dealer, 1)):
+    for key, n, hidden_from in (("p", shown_player, None), ("d", shown_dealer, None if dealer_open else 1)):
         x0, step = _bj_row(max(1, n))
         placed[key] = [[x0 + i * step, 0.0 if hidden_from is not None and i >= hidden_from else 1.0]
                        for i in range(n)]
@@ -730,11 +732,16 @@ def _bj_anim_build(dealer: list[int], player: list[int], *, dealer_suits: list[s
 
     snap()
     if shown_dealer == 0 and shown_player == 0:
-        for key, up in (("p", True), ("d", True), ("p", True), ("d", False)):
+        first = ((("p", True), ("d", True), ("p", True)) if dealer_open
+                 else (("p", True), ("d", True), ("p", True), ("d", False)))
+        for key, up in first:
             deal(key, up)
     while len(placed["p"]) < len(player):
         deal("p", True)
-    if reveal:
+    if dealer_open:
+        while len(placed["d"]) < len(dealer):
+            deal("d", True)
+    elif reveal:
         for i, c in enumerate(placed["d"]):
             if c[1] < 1.0:
                 flip("d", i, pause=BJ_REVEAL_MS)

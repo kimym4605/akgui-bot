@@ -544,9 +544,10 @@ try:
     # ── 블랙잭 ──
     # 🎞️ 여기 아래 묶음은 **GIF를 못 만들 때**(정지 그림만) 예전처럼 도는지 봐요. GIF 흐름은 그 뒤 묶음.
     art.blackjack_anim = _no_art
-    # 덱은 **뒤에서부터** 뽑아요: 나 [10, 5] · 딜러 [10, 6] → 히트 2 → 히트 2 → 딜러가 9를 뽑아 25
+    # 덱은 **뒤에서부터** 뽑아요. 🔄 2026-12-09 번갈아 뽑기: 나 [10, 5] · 딜러 [10](1장)
+    # → 히트: 나 2(17) · 딜러 6(16) → 히트: 나 2(19) · 딜러 4(20, 멈춤) → 스탠드: 20 vs 19 패배
     def _deck():
-        return [4, 4, 4, 9, 2, 2, 6, 10, 5, 10]
+        return [9, 9, 9, 4, 2, 6, 2, 10, 5, 10]
     games.new_deck = _deck
     art.blackjack_card = spied(saved_cas[7])
     events.clear()
@@ -558,7 +559,8 @@ try:
           and deal["embed"].image.url == f"attachment://{cas.BJ_FILE}" and isinstance(view, cas.BlackjackView))
     check("블랙잭: 🚨 처음 글에 딜러 둘째 장(6)·합계(16)가 없다", "`6`" not in fields(deal["embed"]) and "16" not in fields(deal["embed"]),
           fields(deal["embed"]))
-    check("블랙잭: 무늬가 카드 수만큼 정해졌다", (len(view.player_suits), len(view.dealer_suits)) == (2, 2))
+    check("블랙잭: 무늬가 카드 수만큼 정해졌다 (🔄 딜러는 1장으로 시작)",
+          (len(view.player_suits), len(view.dealer_suits)) == (2, 1))
     suits0 = list(view.player_suits)
 
     hit1 = FakeInteraction()
@@ -710,8 +712,9 @@ try:
           and len(s.edits) == 2 and _is_gif(s.edits[0]) and _names(s.edits[1]) == [cas.BJ_FILE],
           str([e[0] for e in events]))
     pend = s.edits[0]["embed"]
-    check("블랙잭 GIF 스탠드: 🚨 GIF가 도는 동안 글에 결과·딜러 패가 없다",
-          "결과" not in fields(pend) and "`6`" not in fields(pend), fields(pend))
+    # 🔄 번갈아 뽑기: 히트 때 이미 놓인 딜러 카드(10·6)는 보여도 돼요. **정산 때 새로 뽑힌 4와 최종 20**은 안 돼요.
+    check("블랙잭 GIF 스탠드: 🚨 GIF가 도는 동안 글에 결과·딜러가 새로 뽑은 카드가 없다",
+          "결과" not in fields(pend) and "`4`" not in fields(pend) and "20" not in fields(pend), fields(pend))
     check("블랙잭 GIF 스탠드: 끝나면 결과 글 + 버튼 꺼짐", "결과" in fields(s.edits[1]["embed"])
           and all(b.disabled for b in v6.children) and slept and slept[0] > cas.BJ_ANIM_PAD)
 

@@ -369,7 +369,8 @@ class BlackjackView(discord.ui.View):
             return await casino_art.blackjack_anim(
                 self.dealer, self.player, dealer_suits=list(self.dealer_suits),
                 player_suits=list(self.player_suits), shown_dealer=self.shown_dealer,
-                shown_player=self.shown_player, reveal=reveal, note=note, outcome=outcome, bet=self.bet)
+                shown_player=self.shown_player, reveal=True, note=note, outcome=outcome, bet=self.bet,
+                dealer_open=True)   # 🔄 번갈아 뽑기: 딜러 카드는 늘 다 보여요(`reveal` 인자는 이제 안 써요)
         except Exception:                                    # noqa: BLE001
             log.exception("🎞️ 블랙잭 GIF 준비에 실패했어요 - 정지 그림으로 (user=%s)", self.user_id)
             return None
@@ -433,12 +434,17 @@ class BlackjackView(discord.ui.View):
             return
         await self.show(interaction, embed, await self.table_art(reveal=reveal))
 
-    def table_embed(self, *, reveal: bool, note: str = "", color: int = HOUSE_COLOR) -> discord.Embed:
-        dealer_line = (
-            f"{games.hand_label(self.dealer)}  (**{games.hand_value(self.dealer)}**)"
-            if reveal else
-            f"{games.hand_label(self.dealer[:1])} `?`"
-        )
+    def table_embed(self, *, reveal: bool, note: str = "", color: int = HOUSE_COLOR,
+                    dealer_upto: int | None = None) -> discord.Embed:
+        # 🔄 번갈아 뽑기(2026-12-09): 엎은 카드가 없어서 딜러 패는 늘 다 보여요.
+        #    `dealer_upto` = 정산 GIF가 도는 동안 **이미 화면에 놓였던 장까지만** 글에 적어요
+        #    (최종 패를 글이 먼저 알려주면 결과가 새요).
+        shown = self.dealer if dealer_upto is None else self.dealer[:max(1, dealer_upto)]
+        dealer_line = f"{games.hand_label(shown)}  (**{games.hand_value(shown)}**)"
+        if dealer_upto is not None and len(shown) < len(self.dealer):
+            dealer_line += "  `?`"
+        elif games.hand_value(self.dealer) >= games.BJ_DEALER_STANDS_AT and not reveal:
+            dealer_line += "  · ✋ 멈춤"
         embed = discord.Embed(title="🃏 블랙잭", color=color)
         embed.add_field(name="딜러", value=dealer_line, inline=False)
         embed.add_field(
@@ -448,7 +454,8 @@ class BlackjackView(discord.ui.View):
         )
         if note:
             embed.description = note
-        embed.set_footer(text=f"베팅 {self.bet}코인 · 딜러는 {games.BJ_DEALER_STANDS_AT} 이상이면 멈춰요")
+        embed.set_footer(text=f"베팅 {self.bet}코인 · 내가 한 장 뽑으면 딜러도 한 장 · "
+                              f"딜러는 {games.BJ_DEALER_STANDS_AT} 이상이면 멈춰요")
         return embed
 
     async def table_art(self, *, reveal: bool, note: str = "", outcome: int | None = None) -> bytes | None:
@@ -461,7 +468,7 @@ class BlackjackView(discord.ui.View):
             self.suit_book.extend(self.dealer_suits, self.dealer)
             return await casino_art.blackjack_card(
                 self.dealer, self.player, dealer_suits=list(self.dealer_suits),
-                player_suits=list(self.player_suits), reveal=reveal, note=note,
+                player_suits=list(self.player_suits), reveal=True, note=note,   # 🔄 딜러 카드 늘 공개
                 outcome=outcome, bet=self.bet)
         except Exception:                                    # noqa: BLE001
             log.exception("🎨 블랙잭 그림 준비에 실패했어요 - 글만 보내요 (user=%s)", self.user_id)
@@ -520,7 +527,7 @@ class BlackjackView(discord.ui.View):
         card = None
         if anim is not None:
             gif, card, seconds = anim
-            pending = self.table_embed(reveal=False, note="🃏 딜러 차례예요…")
+            pending = self.table_embed(reveal=False, note="🃏 딜러 차례예요…", dealer_upto=self.shown_dealer)
             if await self.play_gif(interaction, pending, gif):
                 await asyncio.sleep(seconds + BJ_ANIM_PAD)
         if card is None:
@@ -556,7 +563,13 @@ class BlackjackView(discord.ui.View):
             if self.done:
                 return
             self.player.append(self.deck.pop())
-            if games.hand_value(self.player) >= 21:
+            if games.hand_value(self.player) > 21:          # 버스트 — 딜러는 안 뽑아요
+                await self.finish(interaction)
+                return
+            # 🔄 번갈아 뽑기(2026-12-09): 내가 한 장 → 딜러도 (17 미만이면) 한 장. 같은 GIF로 날아와요.
+            if games.hand_value(self.dealer) < games.BJ_DEALER_STANDS_AT:
+                self.dealer.append(self.deck.pop())
+            if games.hand_value(self.player) == 21 or games.hand_value(self.dealer) > 21:
                 await self.finish(interaction)
                 return
             await self.show_moving(interaction, self.table_embed(reveal=False), reveal=False)
@@ -672,7 +685,7 @@ class Casino(commands.Cog):
         await send_with_art(interaction, embed, card, HIGHLOW_FILE)
 
     # ------------------------------------------------------------------
-    @group.command(name="블랙잭", description="딜러와 21 승부. 무승부는 돌려드려요")
+    @group.command(name="블랙잭", description="딜러와 번갈아 뽑는 21 승부. 무승부는 돌려드려요")
     @app_commands.describe(금액=f"{MIN_BET}~{MAX_BET}코인")
     @restrict_to_channel("casino")
     @adult_only()
@@ -685,7 +698,7 @@ class Casino(commands.Cog):
 
         deck = games.new_deck()
         player = [deck.pop(), deck.pop()]
-        dealer = [deck.pop(), deck.pop()]
+        dealer = [deck.pop()]          # 🔄 번갈아 뽑기: 딜러는 보이는 1장으로 시작(엎은 카드 없음)
         view = BlackjackView(self, interaction.user.id, 금액, deck, player, dealer)
 
         # 처음부터 21이면 버튼을 띄울 이유가 없어요. 바로 정산해요.
@@ -702,7 +715,7 @@ class Casino(commands.Cog):
             anim = await view.table_anim(reveal=True, note=note, outcome=multiplier)
             if anim is not None:
                 gif, still, seconds = anim
-                pending = view.table_embed(reveal=False, note="🃏 카드를 나눠요…")
+                pending = view.table_embed(reveal=False, note="🃏 카드를 나눠요…", dealer_upto=1)
                 pending.set_image(url=f"attachment://{BJ_ANIM_FILE}")
                 try:
                     await interaction.followup.send(
@@ -879,7 +892,7 @@ class Casino(commands.Cog):
                 f"두 개 일치 본전 · 세 개 일치 {games.SLOT_SYMBOLS[0][1]}~{games.SLOT_SYMBOLS[-1][1]}배\n"
                 f"🎲 하이로우 **{games.highlow_rtp() * 100:.0f}%** — "
                 f"{games.HIGHLOW_LOW_MAX + 1}~{games.HIGHLOW_HIGH_MIN - 1}은 하우스 몫\n"
-                f"🃏 블랙잭 **약 92%** — 무승부는 반환, 블랙잭은 {games.BJ_BLACKJACK_PAYOUT}배"
+                f"🃏 블랙잭 **약 93%** — 딜러와 번갈아 뽑기, 무승부는 반환, 블랙잭은 {games.BJ_BLACKJACK_PAYOUT}배"
             ),
             inline=False,
         )
