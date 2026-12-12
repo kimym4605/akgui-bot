@@ -41,12 +41,18 @@ def cause(d: dict) -> str:
     """느린 조회 하나의 '주된 원인'을 하나로 골라요."""
     if d.get("timeouts"):
         return "시간 초과(15초)"
+    # queue_s는 동시 요청 3개의 합이라 부풀어 있어요. 체감값인 queue_max_s를 먼저 봐요(12/13 추가).
+    queue = d.get("queue_max_s", d.get("queue_s", 0.0))
     parts = {
         "429 대기": d.get("wait429_s", 0.0),
-        "줄서기(분당 한도)": d.get("queue_s", 0.0),
+        "줄서기(분당 한도)": queue,
         "HenrikDev 느림": d.get("api_max_s", 0.0),
     }
-    return max(parts, key=parts.get)
+    top = max(parts, key=parts.get)
+    if top == "줄서기(분당 한도)" and d.get("queue_why"):
+        top += {"server": " ← HenrikDev가 잔여 부족", "local": " ← 우리 집계 꽉 참",
+                "blocked429": " ← 429 뒤 막힘"}.get(d["queue_why"], "")
+    return top
 
 
 def pct(n: int, total: int) -> str:

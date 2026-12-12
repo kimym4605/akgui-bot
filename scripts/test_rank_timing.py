@@ -69,12 +69,38 @@ async def test_probe():
         check(probe["wait429_s"] > 0, "429 대기 시간이 적혀요")
 
         # 서버가 "잔여 0"이라고 했으면 창이 풀릴 때까지 줄 서요 → queue_s
-
         henrik_api._limiter.note_server_state(0, 0.15)
         probe = henrik_api.start_probe()
         await henrik_api.request(None, "/q", headers={})
         henrik_api.stop_probe(probe)
-        check(probe["queue_s"] >= 0.1, f"한도 때문에 줄 선 시간이 적혀요 ({probe['queue_s']:.2f}초)")
+        check(probe["queue_max_s"] >= 0.1, f"한도 때문에 줄 선 시간이 적혀요 ({probe['queue_max_s']:.2f}초)")
+        check(probe["queue_why"] == "server" and probe["queue_at"] is not None, "막힌 이유(server)와 그때 상태가 적혀요")
+
+        # 🧍 사람 먼저: 서버 잔여 10회 → 사람은 바로, 백그라운드는 창이 풀릴 때까지 기다려요
+        henrik_api._limiter.note_server_state(10, 0.3)
+        t0 = asyncio.get_running_loop().time()
+        probe = henrik_api.start_probe()
+        await henrik_api.request(None, "/human", headers={})
+        henrik_api.stop_probe(probe)
+        check(probe["queue_why"] is None and probe["queue_max_s"] < 0.05, "잔여 10회면 사람 조회는 안 기다려요")
+        henrik_api._limiter.note_server_state(10, 0.3)
+        probe = henrik_api.start_probe()
+        with henrik_api.background_priority():
+            await henrik_api.request(None, "/bg", headers={})
+        henrik_api.stop_probe(probe)
+        check(probe["queue_why"] == "server" and probe["queue_max_s"] >= 0.25, "잔여 10회면 백그라운드는 양보해요")
+
+        # 우리 집계 기준: 백그라운드는 19칸(28-9)까지만, 사람은 28칸까지
+        lim = henrik_api._RateLimiter(28, 0.3)
+        for _ in range(19):
+            await lim.acquire()
+        r = await asyncio.wait_for(lim.acquire(), 0.05)
+        check(r is None, "19칸 찬 상태에서 사람은 바로 나가요")
+        t0 = asyncio.get_running_loop().time()
+        r = await lim.acquire(background=True)
+        waited = asyncio.get_running_loop().time() - t0
+        check(r == "local" and waited >= 0.2, f"20칸 찬 상태에서 백그라운드는 기다려요 ({waited:.2f}초)")
+        check(not henrik_api._background.get(), "with 블록을 나오면 백그라운드 표시가 풀려요")
 
         async def timeout_send(*a):
             raise asyncio.TimeoutError
@@ -135,6 +161,7 @@ def test_report():
         {"user": 3, "total_s": 11.0, "outcome": "ok", "api_max_s": 10.8, "queue_s": 0, "wait429_s": 0, "timeouts": 0},
     ]
     check(report.cause(rows[1]) == "줄서기(분당 한도)", "원인: 줄서기")
+    check(report.cause({**rows[1], "queue_why": "server"}).endswith("HenrikDev가 잔여 부족"), "원인: 줄서기 + 이유")
     check(report.cause(rows[2]) == "429 대기", "원인: 429")
     check(report.cause(rows[3]) == "시간 초과(15초)", "원인: 시간 초과")
     check(report.cause(rows[4]) == "HenrikDev 느림", "원인: HenrikDev 느림")

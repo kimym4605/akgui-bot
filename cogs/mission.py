@@ -569,7 +569,11 @@ class Mission(commands.Cog):
                 continue
             # 한 사람에서 예외가 새어나가면 나머지가 통째로 밀리고 루프까지 죽어요.
             try:
-                newly, fetched = await self._auto_check_one(user_id, valorant_keys)
+                # 🧍 사람 먼저(2026-12-13): 이 루프의 조회는 `/전적` 몫을 남겨두고만 나가요.
+                #    배포 직후 이 루프가 도는 중에 `/전적`이 21.7초 걸린 게 실측이에요.
+                #    `/미션`(사람이 직접 누름)은 같은 함수를 써도 여기를 안 거쳐서 그대로 빨라요.
+                with henrik_api.background_priority():
+                    newly, fetched = await self._auto_check_one(user_id, valorant_keys)
             except Exception as error:  # noqa: BLE001
                 log.warning("⚠️ 발로란트 미션 자동 확인 실패(이 사람만 건너뜀): %s — %r", user_id, error)
                 continue

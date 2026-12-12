@@ -754,7 +754,9 @@ class Rank(commands.Cog):
             _what = "티어+일반전" if unrated_only else "티어+경쟁전+일반전"
             log.info(
                 f"⏱️ [{닉네임}#{태그}] {_what} 동시조회({region}): {time.monotonic() - _t0:.2f}초"
-                f" (줄서기 {probe['queue_s']:.1f}s·429 {probe['r429']}회·최장왕복 {probe['api_max_s']:.1f}s)"
+                f" (줄서기 {probe['queue_max_s']:.1f}s"
+                + (f"[{probe['queue_why']} {probe['queue_at']}]" if probe["queue_why"] else "")
+                + f"·429 {probe['r429']}회·최장왕복 {probe['api_max_s']:.1f}s)"
             )
 
             # 🌏 404면 **지역이 틀린 것**일 수 있어요(계정이 없는 게 아니라).

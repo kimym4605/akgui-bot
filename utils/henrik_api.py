@@ -55,6 +55,13 @@ RATE_WINDOW_SECONDS = 60.0
 # 0으로 두면 "마지막 한 발"까지 쓰다가 경합에서 429를 맞아요. 몇 개는 남겨둬야 안전해요.
 RESERVE_HEADROOM = 3
 
+# 🧍 **사람 먼저** (2026-12-13 실측): 배포 직후 미션 자동확인이 등록자 전원을 훑는 중에 `/전적`이
+#    들어와서 **21.7초** 걸렸어요(HenrikDev 왕복은 3초, 나머지 19초는 한도 줄서기). 사람이 기다리지
+#    않는 백그라운드 조회는 아래만큼 **남겨둔 채로만** 나가요. `/전적` 한 번이 3회라 12면 4번 몫이에요.
+#    백그라운드는 그만큼 몇십 초 늦어질 뿐이고, 30분마다 도는 작업이라 티가 안 나요.
+#    쓰는 법: `with henrik_api.background_priority(): ...` 안에서 부른 요청이 전부 백그라운드가 돼요.
+BACKGROUND_RESERVE = 12
+
 CACHE_TTL_SECONDS = 60.0  # 전적은 1분 사이에 바뀔 일이 거의 없어요.
 REQUEST_TIMEOUT_SECONDS = 15.0  # 응답이 없을 때 이벤트 루프가 물리지 않게 반드시 걸어둬요.
 MAX_RETRY_WAIT_SECONDS = 15.0  # 429가 이보다 더 기다리라고 하면 재시도를 포기해요.
@@ -78,7 +85,13 @@ class _RateLimiter:
         self._remaining: int | None = None
         self._remaining_reset_at = 0.0
 
-    async def acquire(self):
+    async def acquire(self, background: bool = False) -> str | None:
+        """한 자리가 날 때까지 기다려요. 기다렸다면 **처음 막힌 이유**를 돌려줘요(계측용).
+        `"blocked429"` 429 뒤 막힘 · `"server"` 서버가 잔여 부족이라고 함 · `"local"` 우리 집계가 꽉 참.
+        background=True면 사람 몫(BACKGROUND_RESERVE)을 남겨두고만 나가요."""
+        reserve = BACKGROUND_RESERVE if background else RESERVE_HEADROOM
+        limit = self._limit - (BACKGROUND_RESERVE - RESERVE_HEADROOM) if background else self._limit
+        reason: str | None = None
         while True:
             async with self._lock:
                 now = time.monotonic()
@@ -89,9 +102,11 @@ class _RateLimiter:
 
                 if now < self._blocked_until:
                     wait = self._blocked_until - now
-                elif self._remaining is not None and self._remaining <= RESERVE_HEADROOM:
+                    reason = reason or "blocked429"
+                elif self._remaining is not None and self._remaining <= reserve:
                     # ⭐ 서버가 "얼마 안 남았다"고 하면 우리 계산이 여유롭더라도 멈춰요.
                     wait = self._remaining_reset_at - now + 0.05
+                    reason = reason or "server"
                     log.debug(
                         "HenrikDev 잔여 %d회뿐이라 %.1f초 기다려요.", self._remaining, wait
                     )
@@ -100,16 +115,19 @@ class _RateLimiter:
                     while self._hits and now - self._hits[0] >= self._window:
                         self._hits.popleft()
 
-                    if len(self._hits) < self._limit:
+                    if len(self._hits) < limit:
                         self._hits.append(now)
                         # 응답이 오기 전에 다음 요청이 또 나가면 안 되니, 낙관적으로 미리 깎아둬요.
                         # 실제 값은 응답이 오는 대로 note_server_state()가 덮어써요.
                         if self._remaining is not None:
                             self._remaining -= 1
-                        return
+                        return reason
 
                     # 가장 오래된 기록이 창 밖으로 나가야 한 자리가 비어요.
-                    wait = self._window - (now - self._hits[0]) + 0.05
+                    # (백그라운드는 자기 한도보다 많이 차 있으면 몇 개가 빠져야 해서 그만큼 뒤를 봐요)
+                    idx = min(len(self._hits) - limit, len(self._hits) - 1)
+                    wait = self._window - (now - self._hits[idx]) + 0.05
+                    reason = reason or "local"
 
             # ⚠️ 반드시 락을 놓고 자야 해요. 락을 쥔 채로 자면 그동안 다른 요청까지 전부 멈춰요.
             log.debug("HenrikDev 호출이 한도에 닿아서 %.1f초 대기해요.", wait)
@@ -143,6 +161,19 @@ _cache: dict[str, tuple[float, int, dict]] = {}  # key -> (만료시각, status,
 #    나간 요청들이 같은 dict에 더해 적어요. `asyncio.gather`로 띄운 태스크들도 컨텍스트를
 #    복사해 가니 **같은 dict 객체**를 보게 돼요. 안 걸어두면(미션 자동판정 등) 아무것도 안 해요.
 _probe: contextvars.ContextVar[dict | None] = contextvars.ContextVar("henrik_probe", default=None)
+_background: contextvars.ContextVar[bool] = contextvars.ContextVar("henrik_background", default=False)
+
+
+class background_priority:
+    """이 블록 안에서 나간 요청은 사람 몫(BACKGROUND_RESERVE)을 남기고만 나가요. 위 상수 주석 참고."""
+
+    def __enter__(self):
+        self._token = _background.set(True)
+        return self
+
+    def __exit__(self, *exc):
+        _background.reset(self._token)
+        return False
 
 
 def start_probe() -> dict:
@@ -150,7 +181,10 @@ def start_probe() -> dict:
     probe = {
         "calls": 0,       # 실제로 HenrikDev에 보낸 요청 수(재시도 포함)
         "cached": 0,      # 캐시로 끝난 요청 수
-        "queue_s": 0.0,   # 우리 속도 제한기 앞에서 줄 선 시간(합)
+        "queue_s": 0.0,   # 우리 속도 제한기 앞에서 줄 선 시간(합 — 동시 요청 3개면 3번 더해져요)
+        "queue_max_s": 0.0,  # 그중 가장 오래 기다린 하나 = 사람이 실제로 느낀 줄서기
+        "queue_why": None,   # 처음 막힌 이유: server(HenrikDev 잔여 부족) / local(우리 집계) / blocked429
+        "queue_at": None,    # 막혔을 때 상태 {used: 우리가 센 최근 60초 호출, server_remaining}
         "r429": 0,        # 429를 맞은 횟수
         "wait429_s": 0.0, # 429 뒤 재시도하려고 잔 시간(합)
         "timeouts": 0,    # 15초 시간 초과 횟수
@@ -174,9 +208,15 @@ def stop_probe(probe: dict) -> None:
 
 async def _acquire_measured(probe: dict | None):
     t0 = time.monotonic()
-    await _limiter.acquire()
+    snap = _limiter.snapshot() if probe is not None else None
+    reason = await _limiter.acquire(background=_background.get())
     if probe is not None:
-        probe["queue_s"] += time.monotonic() - t0
+        dt = time.monotonic() - t0
+        probe["queue_s"] += dt
+        probe["queue_max_s"] = max(probe["queue_max_s"], dt)
+        if reason and probe["queue_why"] is None:
+            probe["queue_why"] = reason
+            probe["queue_at"] = snap
 
 
 async def _send_measured(probe, session, path, headers, params):
