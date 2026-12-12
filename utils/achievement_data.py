@@ -148,6 +148,10 @@ ACHIEVEMENTS = [
     #    (프로필 카드 칭호 자리에 같은 이름이 나와요). 판정은 **최고 연속**이라 끊겨도 남아요.
     _a("balodle_7",   "발로들 단골",    "발로들 연속 7일",       "🧩", "etc", "balodle_best_streak", 7,  "silver", reward=0),
     _a("balodle_30",  "발로들 박사",    "발로들 연속 30일",      "🎓", "etc", "balodle_best_streak", 30, "gold",   reward=0),
+
+    # -- 🎬 이주의 클립 (1) — 2026-12-13 ------------------------------
+    # 코인은 결산 때 등수 상금(30)으로 이미 받아서 업적 보상은 0이에요. 1등 기록을 영구히 남기는 용도.
+    _a("clip_win",    "이주의 클립",    "이주의 클립 1등",       "🎬", "etc", "clip_wins", 1, "gold", reward=0),
 ]
 
 TOTAL = len(ACHIEVEMENTS)

@@ -60,6 +60,7 @@ def _collect_sync(user_id, tier_index: int | None, riot_linked: bool, birthday_s
         "mission_total": 0, "title_owned": 0,
         "voice_level": 0, "voice_minutes": 0, "fish_caught": 0,
         "balodle_best_streak": 0,
+        "clip_wins": 0,
         "riot_linked": 1 if riot_linked else 0,
         "birthday_set": 1 if birthday_set else 0,
     }
@@ -115,6 +116,9 @@ def _collect_sync(user_id, tier_index: int | None, riot_linked: bool, birthday_s
     balodle_doc = _db["balodle_users"].find_one({"_id": uid}, {"best_streak": 1})
     if balodle_doc:
         stats["balodle_best_streak"] = int(balodle_doc.get("best_streak", 0) or 0)
+
+    # --- 🎬 이주의 클립 1등 횟수 (2026-12-13) — `clip_weeks.winner`는 정수 유저 ID예요 ---
+    stats["clip_wins"] = _db["clip_weeks"].count_documents({"winner": int(uid)})
 
     # --- 칭호: 지금 달고 있거나, 예전에 사본 적 있으면 인정 ---
     #
