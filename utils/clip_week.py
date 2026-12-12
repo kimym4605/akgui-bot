@@ -50,6 +50,8 @@ CLOSE_WEEKDAY = 6                  # 일요일
 CLOSE_HOUR = 22                    # 밤 10시
 # 첫 결산. 기본 🔥 버튼을 단 뒤 한 주를 꽉 채워 받으려고 다음 주 일요일부터 해요.
 FIRST_CLOSE = datetime(2026, 12, 20, CLOSE_HOUR, tzinfo=KST)
+# 첫 주의 시작 = 출시일 0시. 첫 주만 8일 가까이 돼요(12/13 00:00 ~ 12/20 22:00).
+FIRST_START = datetime(2026, 12, 13, tzinfo=KST)
 
 REASON_VOTE = "이주의클립투표"      # coin_log note: 이주의클립투표:2026-12-20
 REASON_PRIZE = "이주의클립"         # coin_log note: 이주의클립:2026-12-20:1등
@@ -67,10 +69,14 @@ def period_end(when: datetime) -> datetime:
     end = (k + timedelta(days=days)).replace(hour=CLOSE_HOUR, minute=0, second=0, microsecond=0)
     if end <= k:
         end += timedelta(days=7)
-    return end
+    # 🚨 출시(12/13 일요일 새벽)부터 첫 마감까지는 한 주로 묶어요. 안 그러면 12/13 22:00 전에
+    #    누른 🔥가 "결산 안 하는 주"로 기록돼 코인이 안 나가요(v260 배포 직후 발견).
+    return max(end, FIRST_CLOSE)
 
 
 def period_start(end: datetime) -> datetime:
+    if end == FIRST_CLOSE:
+        return FIRST_START
     return end - timedelta(days=7)
 
 
