@@ -33,6 +33,7 @@
 호출부는 `(status, payload)` 튜플을 그대로 돌려받아요. 기존 코드와 모양이 같아요.
 """
 import asyncio
+import contextvars
 import json
 import logging
 import time
@@ -136,6 +137,63 @@ class _RateLimiter:
 _limiter = _RateLimiter(RATE_LIMIT_PER_MIN, RATE_WINDOW_SECONDS)
 _cache: dict[str, tuple[float, int, dict]] = {}  # key -> (만료시각, status, payload)
 
+# ⏱️ **어디서 시간이 갔는지** 세는 계측기예요(2026-12-13 "/전적이 늘어졌다" 조사).
+#    걸린 시간만 재면 "HenrikDev가 느렸는지 / 우리가 한도 때문에 줄 서 있었는지 / 429를
+#    맞고 기다렸는지"를 못 갈라요. 호출부가 `start_probe()`로 dict를 하나 걸어두면, 그 안에서
+#    나간 요청들이 같은 dict에 더해 적어요. `asyncio.gather`로 띄운 태스크들도 컨텍스트를
+#    복사해 가니 **같은 dict 객체**를 보게 돼요. 안 걸어두면(미션 자동판정 등) 아무것도 안 해요.
+_probe: contextvars.ContextVar[dict | None] = contextvars.ContextVar("henrik_probe", default=None)
+
+
+def start_probe() -> dict:
+    """지금 태스크에 계측기를 걸고 그 dict를 돌려줘요. 끝나면 `stop_probe(probe)`를 불러요."""
+    probe = {
+        "calls": 0,       # 실제로 HenrikDev에 보낸 요청 수(재시도 포함)
+        "cached": 0,      # 캐시로 끝난 요청 수
+        "queue_s": 0.0,   # 우리 속도 제한기 앞에서 줄 선 시간(합)
+        "r429": 0,        # 429를 맞은 횟수
+        "wait429_s": 0.0, # 429 뒤 재시도하려고 잔 시간(합)
+        "timeouts": 0,    # 15초 시간 초과 횟수
+        "api_s": 0.0,     # HenrikDev 왕복 시간(합)
+        "api_max_s": 0.0, # 가장 느린 왕복 하나
+        "_token": None,
+    }
+    probe["_token"] = _probe.set(probe)
+    return probe
+
+
+def stop_probe(probe: dict) -> None:
+    token = probe.pop("_token", None)
+    if token is not None:
+        try:
+            _probe.reset(token)
+        except ValueError:
+            # 다른 컨텍스트에서 부르면 reset이 안 돼요. 그땐 그냥 떼기만 해요.
+            _probe.set(None)
+
+
+async def _acquire_measured(probe: dict | None):
+    t0 = time.monotonic()
+    await _limiter.acquire()
+    if probe is not None:
+        probe["queue_s"] += time.monotonic() - t0
+
+
+async def _send_measured(probe, session, path, headers, params):
+    t0 = time.monotonic()
+    try:
+        return await _send(session, path, headers, params)
+    except asyncio.TimeoutError:
+        if probe is not None:
+            probe["timeouts"] += 1
+        raise
+    finally:
+        if probe is not None:
+            dt = time.monotonic() - t0
+            probe["calls"] += 1
+            probe["api_s"] += dt
+            probe["api_max_s"] = max(probe["api_max_s"], dt)
+
 
 def _cache_key(path: str, params: dict | None) -> str:
     return path + "?" + json.dumps(params or {}, sort_keys=True, ensure_ascii=False)
@@ -201,16 +259,19 @@ async def request(
     """
     now = time.monotonic()
     key = _cache_key(path, params)
+    probe = _probe.get()
 
     cached = _cache.get(key)
     if cached is not None and cached[0] > now:
         log.debug("HenrikDev 캐시 적중: %s", path)
+        if probe is not None:
+            probe["cached"] += 1
         return cached[1], cached[2]
 
     _purge_expired(now)
 
-    await _limiter.acquire()
-    status, payload, reset, remaining = await _send(session, path, headers, params)
+    await _acquire_measured(probe)
+    status, payload, reset, remaining = await _send_measured(probe, session, path, headers, params)
     _limiter.note_server_state(remaining, reset)
 
     if status == 429:
@@ -221,11 +282,17 @@ async def request(
             "⚠️ HenrikDev 429 (봇 집계 %d/%d회, 서버 잔여 %s) - %.0f초 뒤 재시도해요: %s",
             used["used"], used["limit"], used["server_remaining"], reset, path,
         )
+        if probe is not None:
+            probe["r429"] += 1
         if reset <= max_retry_wait:
+            if probe is not None:
+                probe["wait429_s"] += reset + 0.2
             await asyncio.sleep(reset + 0.2)
-            await _limiter.acquire()
-            status, payload, reset, remaining = await _send(session, path, headers, params)
+            await _acquire_measured(probe)
+            status, payload, reset, remaining = await _send_measured(probe, session, path, headers, params)
             _limiter.note_server_state(remaining, reset)
+            if status == 429 and probe is not None:
+                probe["r429"] += 1
 
     if status == 429:
         # 재시도까지 실패했거나 너무 오래 기다려야 하는 경우. 호출부가 안내 문구에 쓰도록 초를 실어줘요.

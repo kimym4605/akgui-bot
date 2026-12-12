@@ -10,7 +10,7 @@ from discord import app_commands
 from discord.ext import commands
 import aiohttp
 
-from utils import agwi_weekly_store, henrik_api, riot_account_store, stat_art, valorant_coach
+from utils import agwi_weekly_store, henrik_api, rank_timing_store, riot_account_store, stat_art, valorant_coach
 from utils.channel_check import restrict_to_channel
 from utils.rank_stats_store import get_kd_percentile, get_sample_size, record_stats
 from utils.riot_account_store import get_account, is_matching_account
@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 # 활발히 유지보수되고 있는 서드파티(비공식) 발로란트 전적 API예요.
 # 주소와 호출량 제한은 utils/henrik_api.py에서 한꺼번에 관리해요.
 REGION_CHOICES = ["kr", "ap", "na", "eu", "latam", "br"]
+SLOW_NOTICE_SECONDS = 5.0  # /전적 조회가 이보다 오래 걸리면 "느려서 조회 중" 안내를 먼저 띄워요(2026-12-13).
 DEFAULT_MATCH_COUNT = 10  # /전적 명령어에서 기본으로 채우려는 총 경기 수예요. (경쟁전 우선, 부족하면 일반전으로 채워요)
 LOW_ACTIVITY_TARGET = 5   # 경쟁전 자체가 이 숫자 미만인 "저활동 계정"은 목표치를 이만큼으로 낮춰요. (일반전 추가 조회량을 줄여서 느려지는 걸 완화해요)
 
@@ -550,6 +551,44 @@ class Rank(commands.Cog):
         self.bot = bot
         self.session: Optional[aiohttp.ClientSession] = None
         self.tier_icons: dict[int, str] = {}
+        # 띄워두고 안 기다리는 태스크(전적 시간 기록)가 GC로 사라지지 않게 잡아둬요.
+        self._bg_tasks: set[asyncio.Task] = set()
+
+    @staticmethod
+    async def _slow_notice(reply, done: asyncio.Event):
+        """조회가 SLOW_NOTICE_SECONDS 안에 끝나면 아무것도 안 하고, 넘으면 안내를 띄워 그 메시지를 돌려줘요."""
+        try:
+            await asyncio.wait_for(done.wait(), timeout=SLOW_NOTICE_SECONDS)
+            return None
+        except asyncio.TimeoutError:
+            pass
+        try:
+            return await reply(
+                "⏳ 지금 발로란트 전적 서버(HenrikDev)가 느려서 조회 중이에요. 조금만 기다려 주세요!\n"
+                "-# 길면 15초쯤 걸릴 수 있어요. 다시 누르지 않아도 결과가 올라와요.",
+                wait=True,
+            )
+        except discord.HTTPException as e:
+            log.debug("느림 안내를 못 띄웠어요: %s", e)
+            return None
+
+    @staticmethod
+    async def _end_slow_notice(done: asyncio.Event, task: asyncio.Task) -> bool:
+        """조회가 끝났다고 알리고, 안내가 떠 있었으면 지워요. 안내가 떴었는지를 돌려줘요.
+        여러 번 불러도 돼요(예외 경로에서 먼저 한 번, finally에서 또 한 번)."""
+        done.set()
+        # ⚠️ cancel하지 않고 기다려요 — 안내를 보내는 도중에 끊으면 메시지는 올라갔는데
+        #    손잡이를 잃어서 못 지워요. 보내는 중이었다면 그 1초 남짓만 기다리면 돼요.
+        notice = await task
+        if getattr(task, "_akgui_ended", False):
+            return notice is not None
+        task._akgui_ended = True
+        if notice is not None:
+            try:
+                await notice.delete()
+            except discord.HTTPException:
+                pass
+        return notice is not None
 
     async def cog_load(self):
         # 요청마다 새로 세션을 만들면 매번 TCP/TLS 핸드셰이크 시간이 붙어요.
@@ -691,19 +730,32 @@ class Rank(commands.Cog):
                 fetch_matches_by_mode(self.session, headers, region, 닉네임, 태그, match_count, mode="unrated"),
             )
 
+        # ⏱️ 2026-12-13 "/전적이 늘어졌다" — 원인은 봇이 아니라 HenrikDev(가끔 느림·분당 30회 한도)였어요.
+        #   A) 한 번마다 걸린 시간과 **어디서 시간이 갔는지**(줄 서기·429·시간 초과·API 왕복)를
+        #      `rank_timing`에 남겨요. 1주일 모아서 `scripts/report_rank_timing.py`로 판단해요.
+        #   B) SLOW_NOTICE_SECONDS가 지나도 안 끝나면 "느려서 조회 중"을 먼저 띄우고, 끝나면 지워요.
+        #      defer의 "생각 중…"만 10초 넘게 떠 있으면 봇이 죽은 줄 알거든요.
+        probe = henrik_api.start_probe()
+        fetch_done = asyncio.Event()
+        slow_task = asyncio.create_task(self._slow_notice(reply, fetch_done))
+        outcome = "error"
+        mmr_status = None
+        _t0 = time.monotonic()
         try:
             # 티어 + 경쟁전 + 일반전 최근 경기를 전부 동시에 보내요.
             # 일반전은 경쟁전 표본이 부족할 때만 쓰지만, 그때 가서 순차로 한 번 더 요청하면
             # (HenrikDev 응답이 원래 느려서) 왕복이 하나 더 붙어 체감 속도가 크게 느려지길래
             # 필요 여부와 상관없이 항상 병렬로 미리 받아둬요.
-            _t0 = time.monotonic()
             (
                 (mmr_status, mmr_payload),
                 (comp_status, comp_payload),
                 (normal_status, normal_payload),
             ) = await fetch_all(region)
             _what = "티어+일반전" if unrated_only else "티어+경쟁전+일반전"
-            log.info(f"⏱️ [{닉네임}#{태그}] {_what} 동시조회({region}): {time.monotonic() - _t0:.2f}초")
+            log.info(
+                f"⏱️ [{닉네임}#{태그}] {_what} 동시조회({region}): {time.monotonic() - _t0:.2f}초"
+                f" (줄서기 {probe['queue_s']:.1f}s·429 {probe['r429']}회·최장왕복 {probe['api_max_s']:.1f}s)"
+            )
 
             # 🌏 404면 **지역이 틀린 것**일 수 있어요(계정이 없는 게 아니라).
             # 그때만 지역을 한 번 알아보고, 다르면 다시 조회해요. 정상 경로에서는
@@ -726,18 +778,40 @@ class Rank(commands.Cog):
                         riot_account_store.set_region(interaction.user.id, region)
                 elif detect_status == 404:
                     # 계정 자체가 없어요. 지역 문제가 아니라 오타·개명이에요.
+                    outcome = "no_account"
+                    await self._end_slow_notice(fetch_done, slow_task)
                     await reply(
                         f"❌ **{닉네임}#{태그}** 라는 라이엇 계정을 찾을 수 없어요.\n"
                         f"닉네임과 태그를 다시 확인해주세요. (태그는 `#` **뒷부분만** 적어요)"
                     )
                     return
+            outcome = {200: "ok", 404: "404", 429: "429"}.get(mmr_status, f"http_{mmr_status}")
         except asyncio.TimeoutError:
+            outcome = "timeout"
+            await self._end_slow_notice(fetch_done, slow_task)
             await reply("HenrikDev API 응답이 너무 느려서 시간 초과됐어요. 잠시 후 다시 시도해주세요.")
             return
         except Exception as error:  # noqa: BLE001
             log.exception("전적 조회 중 예외: %s", error)
+            await self._end_slow_notice(fetch_done, slow_task)
             await reply("조회 중 오류가 발생했어요. 잠시 후 다시 시도해주세요.")
             return
+        finally:
+            total_s = time.monotonic() - _t0
+            henrik_api.stop_probe(probe)
+            shown_notice = await self._end_slow_notice(fetch_done, slow_task)
+            # 기록은 기다리지 않아요 — DB가 느려도 리포트가 늦어지면 안 되니까요.
+            _task = asyncio.create_task(rank_timing_store.record(
+                user=owner.id,
+                total_s=total_s,
+                probe=probe,
+                outcome=outcome,
+                region=region,
+                source="menu" if viewing_other else ("profile" if ephemeral else "command"),
+                slow_notice=shown_notice,
+            ))
+            self._bg_tasks.add(_task)
+            _task.add_done_callback(self._bg_tasks.discard)
 
         if mmr_status == 429:
             # 게이트웨이가 한 번 재시도하고도 막힌 경우예요. HenrikDev가 주는 영어 원문
