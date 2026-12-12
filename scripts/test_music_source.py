@@ -105,6 +105,9 @@ class FakeVC:
     def is_playing(self):
         return self._playing
 
+    def is_connected(self):
+        return True
+
     def is_paused(self):
         return False
 

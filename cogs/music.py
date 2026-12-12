@@ -571,6 +571,7 @@ class Music(commands.Cog):
             return
         if guild.voice_client.is_playing() or guild.voice_client.is_paused():
             return
+        log.info(f"🎤 대기열이 빈 채로 {IDLE_LEAVE_SECONDS // 60}분이 지나서 나갔어요 ('{guild.voice_client.channel.name}')")
         await voice_status.set_status(guild.voice_client.channel, None)   # 🔊 상태 글 지우기
         await guild.voice_client.disconnect(force=True)
         self.states.pop(guild_id, None)
@@ -578,7 +579,12 @@ class Music(commands.Cog):
     async def _play_next(self, guild: discord.Guild):
         state = self._get_state(guild.id)
         voice_client = guild.voice_client
-        if voice_client is None:
+        if voice_client is None or not voice_client.is_connected():
+            # 🔎 2026-12-13 "2곡 틀고 나면 꺼진다" 조사용 — 전엔 여기서 말없이 끝나서 원인을 몰랐어요.
+            log.warning(
+                f"🎤 다음 곡을 못 틀었어요 — 봇이 음성채널에 연결돼 있지 않아요 "
+                f"(voice_client={'없음' if voice_client is None else '끊김'}, 남은 대기열 {len(state.queue)}곡)"
+            )
             return
 
         if state.source is not None:
@@ -623,6 +629,7 @@ class Music(commands.Cog):
                 state.stream_protocol = str(info.get("protocol") or "https")
                 break
             except Exception as e:  # noqa: BLE001
+                log.warning(f"🎤 재생 준비 실패(건너뜀): {track.title[:40]} — {str(e)[:200]}")
                 if state.text_channel is not None:
                     await state.text_channel.send(
                         f"⚠️ **{track.title}** 재생 준비 중 오류가 나서 건너뛸게요. ({e})"
@@ -630,6 +637,7 @@ class Music(commands.Cog):
 
         state.stream_url = stream_url
         self._start_source(guild, state, track, stream_url)
+        log.info(f"🎶 재생 시작: {track.title[:40]} (남은 대기열 {len(state.queue)}곡)")
         # 🔊 채널 이름 아래에 지금 곡(2026-12-09). 실패해도 재생엔 영향 없어요.
         await voice_status.set_status(voice_client.channel, f"🎵 {track.title}")
 
@@ -710,6 +718,7 @@ class Music(commands.Cog):
             loop = asyncio.get_running_loop()
             info = await loop.run_in_executor(None, _extract_sync, webpage_url)
         except Exception as e:  # noqa: BLE001
+            log.warning(f"🎤 곡 불러오기 실패: {webpage_url} — {str(e)[:200]}")
             await text_channel.send(f"⚠️ 불러오기에 실패했어요: {e}")
             return
         # 불러오는 몇 초 사이에 다른 방이 먼저 틀었을 수 있어요.
@@ -813,6 +822,7 @@ class Music(commands.Cog):
                 loop = asyncio.get_running_loop()
                 probed = await loop.run_in_executor(None, _probe_playlist_sync, 검색어)
             except Exception as e:  # noqa: BLE001
+                log.warning(f"🎤 링크 불러오기 실패: {검색어[:80]} — {str(e)[:200]}")
                 await interaction.channel.send(f"⚠️ 불러오기에 실패했어요: {e}")
                 return
 
@@ -833,6 +843,7 @@ class Music(commands.Cog):
             loop = asyncio.get_running_loop()
             results = await loop.run_in_executor(None, _search_sync, 검색어)
         except Exception as e:  # noqa: BLE001
+            log.warning(f"🎤 검색 실패: {검색어[:40]} — {str(e)[:200]}")
             await interaction.followup.send(f"⚠️ 검색에 실패했어요: {e}")
             return
 
@@ -924,6 +935,7 @@ class Music(commands.Cog):
         self._cancel_idle_timer(guild.id)
         state = self._get_state(guild.id)
         state.queue.clear()
+        log.info(f"🎤 /정지로 나갔어요 (누른 사람 {interaction.user.display_name})")
         await voice_status.set_status(voice_client.channel, None)   # 🔊 상태 글 지우기
         await voice_client.disconnect(force=True)
         self.states.pop(guild.id, None)
