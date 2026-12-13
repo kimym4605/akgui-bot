@@ -121,6 +121,7 @@ from utils.fish_data import (
     pieces_of, roll_size,
 )
 from utils.custom_emoji import akg_icon
+from utils.interaction_ack import ack
 
 log = logging.getLogger(__name__)
 
@@ -381,12 +382,15 @@ class RodSetsView(discord.ui.View):
         return interaction.user.id == self.user_id
 
     async def _picked(self, interaction: discord.Interaction) -> None:
+        # 🚨 2026-12-13: 여기서 `Unknown interaction`(10062)이 났어요 — 첫 응답 앞에
+        #    아무 일도 없는데 3초를 넘긴 것(봇이 잠깐 바빴던 것). `ack`로 받으면 실패해도
+        #    터지지 않고, **코인을 건드리기 전에** 빠져나와요(늦은 초도 로그에 남아요).
+        if not await ack(interaction):
+            return
         if self._busy:
-            await interaction.response.defer()
             return
         self._busy = True
         try:
-            await interaction.response.defer()
             sets = int(self._select.values[0])
             ok, msg = await purchase_rod(interaction.user.id, sets=sets)
             try:
@@ -416,7 +420,8 @@ class BuyRodView(discord.ui.View):
     @discord.ui.button(label="낚시대 사기", emoji=akg_icon("rod", "🎣"), style=discord.ButtonStyle.success)
     async def buy(self, interaction: discord.Interaction, button: discord.ui.Button):
         # 🎣 큰 낚시대는 세트 수부터 물어요(2026-12-07). 소형은 그대로 1개.
-        await interaction.response.defer(ephemeral=True)
+        if not await ack(interaction, ephemeral=True):
+            return
         content, view = await rod_sets_prompt(interaction.user.id)
         try:
             await interaction.edit_original_response(content=content, embed=None, view=view)
@@ -430,7 +435,8 @@ class BuyRodView(discord.ui.View):
         await self._buy(interaction, small=True)
 
     async def _buy(self, interaction: discord.Interaction, *, small: bool) -> None:
-        await interaction.response.defer(ephemeral=True)
+        if not await ack(interaction, ephemeral=True):
+            return      # 🚨 받지 못했으면 코인을 건드리지 않아요
         ok, msg = await purchase_rod(interaction.user.id, small=small)
         try:
             # ⚠️ 실패했으면 뷰를 남겨둬요 — 큰 걸 못 사서 소형을 누를 수 있어야 해요.

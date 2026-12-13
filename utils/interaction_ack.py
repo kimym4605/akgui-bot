@@ -58,6 +58,12 @@ async def ack(interaction: discord.Interaction, *,
         return True
     except discord.HTTPException:
         # ⚠️ 여기선 followup도 못 써요(토큰 자체가 죽었어요). 로그만 남겨요.
-        log.warning("상호작용을 받지 못했어요 (user=%s type=%s)",
-                    getattr(interaction.user, "id", "?"), interaction.type)
+        # ⭐ 늦은 초를 같이 남겨요(2026-12-13). 3초를 크게 넘겼으면 봇이 바빴던 것,
+        #    3초 안이면 디스코드 쪽 문제예요 — 둘은 고치는 곳이 달라요.
+        try:
+            late = (discord.utils.utcnow() - interaction.created_at).total_seconds()
+        except Exception:
+            late = -1.0
+        log.warning("상호작용을 받지 못했어요 (user=%s type=%s 받기까지 %.1f초)",
+                    getattr(interaction.user, "id", "?"), interaction.type, late)
         return False
