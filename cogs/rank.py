@@ -13,7 +13,7 @@ import aiohttp
 
 from utils import (
     agwi_weekly_store, duo_stats, henrik_api, match_highlights, match_store, rank_timing_store, riot_account_store, stat_art, valorant_coach,
-    death_heatmap, map_stats, stat_extras, valorant_maps, weapon_titles,
+    death_heatmap, map_stats, stat_extras, valorant_maps, weapon_titles, rank_goal, tier_roles,
 )
 from utils.channel_check import restrict_to_channel
 from utils.rank_stats_store import get_kd_percentile, get_sample_size, record_stats
@@ -573,6 +573,32 @@ class RankDetailView(discord.ui.View):
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
+    # 🎯 랭크 목표(2026-12-15): 계정 주인은 목표를 정하고, 다른 사람은 그 계정 주인이 정한 목표를 보기만 해요.
+    @discord.ui.button(label="🎯 랭크 목표", style=discord.ButtonStyle.secondary)
+    async def show_goal(self, interaction: discord.Interaction, button: discord.ui.Button):
+        riot = match_store.riot_key(self.닉네임, self.태그)
+        acc = riot_account_store.get_account(interaction.user.id)
+        owner = bool(acc) and match_store.riot_key(*acc) == riot
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            if owner:
+                uid = interaction.user.id
+            else:
+                doc = await asyncio.to_thread(rank_goal._goals.find_one, {"riot": riot}, {"_id": 1})
+                if not doc:
+                    await interaction.followup.send(
+                        f"**{self.닉네임}#{self.태그}** 님은 아직 랭크 목표를 정하지 않았어요.\n"
+                        "-# 목표는 라이엇 계정을 등록한 본인만 `/전적` → 🎯 랭크 목표에서 정할 수 있어요.",
+                        ephemeral=True)
+                    return
+                uid = int(doc["_id"])
+            embed, view = await goal_screen(uid, riot, self.tier_name, editable=owner)
+        except Exception:  # noqa: BLE001
+            log.warning("🎯 랭크 목표 화면 실패 (%s)", riot, exc_info=True)
+            await interaction.followup.send("지금은 불러올 수 없어요. 잠시 뒤에 다시 눌러 주세요.", ephemeral=True)
+            return
+        await interaction.followup.send(embed=embed, view=view or discord.utils.MISSING, ephemeral=True)
+
     # 📊 더 보기(2026-12-14 "나머지 기능들도 전부"): 저장된 30일 경기로 만드는 추가 통계(`utils/stat_extras.py`,
     #    `utils/death_heatmap.py`). 전부 누른 사람에게만 보이고 HenrikDev 호출 0회. 🙊 매너는 **계정 주인만**.
     @discord.ui.select(placeholder="📊 더 보기 — 시간대 · 천적 · 스킬 · 히트맵 · 매너", options=[
@@ -650,6 +676,65 @@ class RankDetailView(discord.ui.View):
             view = HeatmapMapView(self, unrated, [(k, len(by_map[k])) for k in order[:25]])
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(png), filename="heatmap.png"),
                                         view=view or discord.utils.MISSING, ephemeral=True)
+
+
+async def goal_screen(uid: int, riot: str, tier_hint: str = "", editable: bool = False):
+    """🎯 랭크 목표 화면 (임베드, 고르기 View|None)."""
+    doc, cur, trend = await rank_goal.view_data(uid)
+    if cur is None:
+        cur = await rank_goal.current(riot)
+    if cur is None:
+        idx = tier_roles.tier_index_of(parse_korean_tier(tier_hint) or "")
+        if idx:
+            cur = {"index": idx, "rr": 0, "at": None}
+    embed = discord.Embed(title=f"🎯 랭크 목표 · {riot.split('#')[0]}", color=0xFF4655)
+    if doc and doc.get("riot") == riot:
+        p = rank_goal.progress(doc, cur, trend)
+        embed.description = rank_goal.text(p, trend)
+        embed.set_footer(text="봇에 저장된 경쟁전 RR 기록으로 계산해요 · 불멸 1까지 정할 수 있어요")
+    else:
+        embed.description = ("아직 목표가 없어요. 아래에서 **목표 티어**를 고르면 몇 RR·몇 판 남았는지 계산해 드려요."
+                             if editable else "아직 목표가 없어요.")
+        if cur:
+            embed.description += f"\n📍 지금: **{rank_goal.tier_name(cur['index'])}** · {cur['rr']} RR"
+    if not editable:
+        return embed, None
+    if cur and cur["index"] >= rank_goal.MAX_GOAL:
+        embed.add_field(name="ℹ️", value="불멸부터는 RR이 순위로 갈려서 목표 트래커가 계산할 수 없어요.", inline=False)
+        return embed, None
+    options = rank_goal.goal_options(cur["index"] if cur else None)
+    return embed, (GoalSetView(uid, riot, tier_hint, options, has_goal=bool(doc)) if options else None)
+
+
+class GoalSetView(discord.ui.View):
+    """🎯 목표 티어 고르기 · 목표 지우기 (계정 주인에게만 보이는 메시지)."""
+
+    def __init__(self, uid: int, riot: str, tier_hint: str, options: list[int], has_goal: bool):
+        super().__init__(timeout=300)
+        self.uid, self.riot, self.tier_hint = uid, riot, tier_hint
+        select = discord.ui.Select(
+            placeholder="🎯 목표 티어 고르기" if not has_goal else "🎯 목표 바꾸기",
+            options=[discord.SelectOption(label=rank_goal.tier_name(i), value=str(i)) for i in options])
+        select.callback = self._pick
+        self.add_item(select)
+        if has_goal:
+            clear = discord.ui.Button(label="목표 지우기", style=discord.ButtonStyle.danger, emoji="🗑️")
+            clear.callback = self._clear
+            self.add_item(clear)
+
+    async def _pick(self, interaction: discord.Interaction):
+        goal = int(interaction.data["values"][0])
+        await interaction.response.defer()
+        await rank_goal.set_goal(self.uid, self.riot, goal)
+        embed, view = await goal_screen(self.uid, self.riot, self.tier_hint, editable=True)
+        await interaction.edit_original_response(content=f"✅ 목표를 **{rank_goal.tier_name(goal)}**(으)로 정했어요!",
+                                                 embed=embed, view=view)
+
+    async def _clear(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        await rank_goal.clear(self.uid)
+        embed, view = await goal_screen(self.uid, self.riot, self.tier_hint, editable=True)
+        await interaction.edit_original_response(content="🗑️ 목표를 지웠어요.", embed=embed, view=view)
 
 
 class HeatmapMapView(discord.ui.View):

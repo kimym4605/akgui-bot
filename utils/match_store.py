@@ -25,13 +25,14 @@
 | `val_match_detail` | 경기 1개 | 라운드·킬 기록을 zlib로 압축(약 15KB) | `DETAIL_KEEP_DAYS`일 (TTL) |
 | `val_mmr` | 라이엇 계정 1개 | 마지막으로 받은 티어·RR·최고 티어 | 덮어씀 |
 | `val_rr` | 경쟁전 1판 × 계정 | 그 판 RR 변화·판 뒤 티어 (v1 mmr-history, 📈 2026-12-14) | 덮어씀 |
+| `val_match_pos` | 경기 1개 | 🎞️ 킬·설치·해체 순간 **10명 전원의 위치**(압축, 약 6KB) — 라운드 다시 보기 | `POS_KEEP_DAYS`일 (TTL) |
 
 - 🚨 `summary`는 **v3 응답과 같은 모양**이에요(`metadata`·`players.all_players`·`teams`).
   그래서 `cogs.rank._extract_player_match_stats`·`aggregate_match_stats`가 **고치지 않고**
   저장된 경기를 그대로 읽어요. 모양을 바꾸면 거기도 같이 봐야 해요.
 - 상세에서 빼는 것: 그림 주소(`assets`·`*_assets`), 라운드 안에 한 번 더 들어 있는
   `kill_events`(최상위 `kills`와 같은 내용), **킬·설치·해체 순간 10명 전원의 위치**
-  (`player_locations_on_*` — 가장 크고, 지금 쓸 곳이 없어요). 죽은 위치(`victim_death_location`)와
+  (`player_locations_on_*` — 가장 커요. 🎞️ 2026-12-15부터는 `val_match_pos`에 따로, 더 짧게 보관해요). 죽은 위치(`victim_death_location`)와
   설치 위치(`plant_location`)는 남겨요 — 히트맵은 그걸로 그려요.
 - 계정 찾기는 `riots`(소문자 `이름#태그`)로 해요. 등록 정보(`riot_account_store`)가 이름·태그만
   들고 있어서예요. 이름을 바꾸면 옛 경기는 옛 이름으로 남아요 — 그래서 `puuids`도 같이 적어
@@ -48,7 +49,7 @@ import asyncio
 import json
 import logging
 import zlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from bson import Binary
 from pymongo.errors import DuplicateKeyError
@@ -61,12 +62,16 @@ _matches = _db["val_matches"]
 _detail = _db["val_match_detail"]
 _mmr = _db["val_mmr"]
 _rr = _db["val_rr"]          # 📈 경기마다 RR 변화 (v1 mmr-history, 2026-12-14)
+_pos = _db["val_match_pos"]  # 🎞️ 킬 순간 전원 위치 (라운드 다시 보기, 2026-12-15)
 
 # 라운드·킬 상세 보관 기간. 경기 요약(`val_matches`)은 계속 둬요.
 # 하루 30경기 × 15KB × 120일 ≈ 54MB. Atlas 용량을 보고 늘리거나 줄여요.
 DETAIL_KEEP_DAYS = 120
 # 상세를 어떤 모양으로 압축했는지. 모양을 바꾸면 올리고, 읽는 쪽이 이 값을 보고 갈라요.
 DETAIL_FORMAT = 1
+# 🎞️ 전원 위치는 상세보다 짧게(한 판 약 6KB 더). 다시 보기는 최근 경기를 보는 기능이라 30일이면 돼요.
+POS_KEEP_DAYS = 30
+POS_FORMAT = 1
 
 # `/전적`이 쓰는 v3 응답 경로. henrik_api가 넘겨주는 path는 쿼리스트링이 없어요.
 MATCHES_PREFIX = "/valorant/v3/matches/"
@@ -96,6 +101,7 @@ def _ensure_indexes():
     _matches.create_index("at")
     _detail.create_index("at", expireAfterSeconds=DETAIL_KEEP_DAYS * 86400)
     _rr.create_index([("riot", 1), ("at", -1)])
+    _pos.create_index("at", expireAfterSeconds=POS_KEEP_DAYS * 86400)
     _index_ready = True
 
 
@@ -178,6 +184,81 @@ def detail_blob(match: dict) -> bytes:
     return zlib.compress(raw.encode("utf-8"), 6)
 
 
+def _locs(entries, index: dict) -> list:
+    """`player_locations_on_*` → `[[선수번호, x, y, 시선(라디안×100)], ...]`. 모르는 선수·좌표 없는 줄은 빼요."""
+    out = []
+    for p in entries or []:
+        if not isinstance(p, dict):
+            continue
+        i = index.get(p.get("player_puuid"))
+        loc = p.get("location") or {}
+        if i is None or not isinstance(loc.get("x"), (int, float)) or not isinstance(loc.get("y"), (int, float)):
+            continue
+        vr = p.get("view_radians")
+        out.append([i, int(loc["x"]), int(loc["y"]), int(round(vr * 100)) if isinstance(vr, (int, float)) else None])
+    return out
+
+
+def pos_blob(match: dict) -> bytes | None:
+    """🎞️ 라운드 다시 보기용 — 킬·설치·해체 순간 10명 전원의 위치를 짧은 숫자 배열로 줄여 압축해요.
+
+    `{"p": [puuid, ...], "k": [[라운드, 라운드 안 ms, 킬러번호, 희생자번호, 무기, 죽은x, 죽은y, 위치들], ...],
+      "e": [[라운드, "plant"|"defuse", ms, 한 사람번호, x, y, 사이트, 위치들], ...]}`
+    선수 번호는 `p`의 자리예요(puuid를 줄마다 쓰면 세 배로 커져요). 위치가 하나도 없으면 None."""
+    players = [p.get("puuid") for p in (match.get("players") or {}).get("all_players") or []
+               if isinstance(p, dict) and p.get("puuid")]
+    index = {pu: i for i, pu in enumerate(players)}
+    kills = []
+    for k in match.get("kills") or []:
+        if not isinstance(k, dict) or not isinstance(k.get("round"), int):
+            continue
+        locs = _locs(k.get("player_locations_on_kill"), index)
+        if not locs:
+            continue
+        d = k.get("victim_death_location") or {}
+        kills.append([k["round"], int(k.get("kill_time_in_round") or 0), index.get(k.get("killer_puuid")),
+                      index.get(k.get("victim_puuid")), k.get("damage_weapon_name") or "",
+                      d.get("x"), d.get("y"), locs])
+    events = []
+    for r_idx, r in enumerate(match.get("rounds") or []):
+        if not isinstance(r, dict):
+            continue
+        for kind, ev_key, t_key, who_key, loc_key in (
+                ("plant", "plant_events", "plant_time_in_round", "planted_by", "plant_location"),
+                ("defuse", "defuse_events", "defuse_time_in_round", "defused_by", "defuse_location")):
+            ev = r.get(ev_key)
+            if not isinstance(ev, dict) or not ev.get(who_key):
+                continue
+            locs = _locs(ev.get(f"player_locations_on_{kind}"), index)
+            loc = ev.get(loc_key) or {}
+            events.append([r_idx, kind, int(ev.get(t_key) or 0), index.get((ev.get(who_key) or {}).get("puuid")),
+                           loc.get("x"), loc.get("y"), ev.get("plant_site") or "", locs])
+    if not kills:
+        return None
+    raw = json.dumps({"p": players, "k": kills, "e": events}, ensure_ascii=False, separators=(",", ":"))
+    return zlib.compress(raw.encode("utf-8"), 6)
+
+
+def _save_pos_sync(mid: str, at, match: dict) -> bool:
+    blob = pos_blob(match)
+    if blob is None:
+        return False
+    _pos.update_one({"_id": mid}, {"$setOnInsert": {"at": at, "v": POS_FORMAT, "z": Binary(blob)}}, upsert=True)
+    return True
+
+
+def load_pos_sync(match_id: str) -> dict | None:
+    """🎞️ 저장해 둔 전원 위치(`pos_blob` 모양). 없으면(30일 지남·저장 전 경기) None."""
+    doc = _pos.find_one({"_id": match_id})
+    if not doc or doc.get("v") != POS_FORMAT:
+        return None
+    return json.loads(zlib.decompress(bytes(doc["z"])).decode("utf-8"))
+
+
+def has_pos_sync(match_id: str) -> bool:
+    return _pos.count_documents({"_id": match_id}, limit=1) > 0
+
+
 def _doc_of(match: dict, now: datetime) -> dict | None:
     """저장할 `val_matches` 문서. 저장할 수 없는 경기(시작 시각·선수 없음)는 None."""
     mid = _match_id(match)
@@ -219,9 +300,23 @@ def _ingest_sync(matches: list) -> int:
                 by_id[mid] = m
     if not by_id:
         return 0
-    have = {d["_id"] for d in _matches.find({"_id": {"$in": list(by_id)}}, {"_id": 1})}
+    have = {d["_id"]: d.get("at") for d in _matches.find({"_id": {"$in": list(by_id)}}, {"_id": 1, "at": 1})}
     now = datetime.now(timezone.utc)
     added = 0
+    # 🎞️ 이미 있는 경기라도 위치 기록이 없으면 채워요(2026-12-15). 미션 자동확인이 30분마다 최근 10경기를
+    #    다시 받아 와서, 위치 저장을 켜기 전 경기도 최근 것은 다시 보기가 돼요.
+    if have:
+        with_pos = {d["_id"] for d in _pos.find({"_id": {"$in": list(have)}}, {"_id": 1})}
+        for mid in have:
+            m = by_id[mid]
+            if mid in with_pos or not m.get("kills") or have[mid] is None:
+                continue
+            if have[mid].replace(tzinfo=timezone.utc) < now - timedelta(days=POS_KEEP_DAYS):
+                continue                # 넣어도 TTL이 바로 지워요
+            try:
+                _save_pos_sync(mid, have[mid], m)
+            except Exception:  # noqa: BLE001
+                log.warning("🎞️ 위치 기록 저장 실패 (%s)", mid, exc_info=True)
     for mid, m in by_id.items():
         if mid in have:
             continue
@@ -243,6 +338,10 @@ def _ingest_sync(matches: list) -> int:
                 )
             except Exception:  # noqa: BLE001 — 상세는 덤이에요. 요약은 이미 들어갔어요.
                 log.warning("📦 경기 상세 저장 실패 (%s)", mid, exc_info=True)
+            try:
+                _save_pos_sync(mid, doc["at"], m)
+            except Exception:  # noqa: BLE001
+                log.warning("🎞️ 위치 기록 저장 실패 (%s)", mid, exc_info=True)
     return added
 
 

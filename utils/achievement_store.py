@@ -25,7 +25,8 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
-from utils import achievement_data, coin_wallet, voice_level
+from utils import (achievement_data, coin_wallet, match_achievements, match_store, rank_goal,
+                   riot_account_store, voice_level)
 from utils.pokemon_store import _db, _trainers
 
 log = logging.getLogger(__name__)
@@ -119,6 +120,19 @@ def _collect_sync(user_id, tier_index: int | None, riot_linked: bool, birthday_s
 
     # --- 🎬 이주의 클립 1등 횟수 (2026-12-13) — `clip_weeks.winner`는 정수 유저 ID예요 ---
     stats["clip_wins"] = _db["clip_weeks"].count_documents({"winner": int(uid)})
+
+    # --- 📊 전적 업적 (2026-12-15) — 저장된 경기에서 세요. 계정이 없으면 전부 0 ---
+    #     이 칸이 실패해도 다른 업적 판정은 그대로 가요(전적 쪽은 다음에 열려요).
+    for key in match_achievements.KEYS:
+        stats[key] = 0
+    stats["rank_goal"] = 0
+    try:
+        acc = riot_account_store.get_account(int(uid))
+        if acc:
+            stats.update(match_achievements.collect_sync(match_store.riot_key(*acc)))
+        stats["rank_goal"] = rank_goal.ever_reached_sync(uid)
+    except Exception:  # noqa: BLE001
+        log.warning("📊 전적 업적 숫자를 못 모았어요 (user=%s)", uid, exc_info=True)
 
     # --- 칭호: 지금 달고 있거나, 예전에 사본 적 있으면 인정 ---
     #

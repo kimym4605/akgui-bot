@@ -478,7 +478,8 @@ def click(view, coach_reply):
 
 _view = a.sent[0].kwargs["view"]
 _buttons = [c for c in _view.children if isinstance(c, discord.ui.Button)]
-check("버튼 두 개: AI 피드백 · 자세히 보기", {c.label for c in _buttons} == {"📊 자세히 보기", "🎯 AI 피드백"},
+check("버튼 세 개: AI 피드백 · 자세히 보기 · 랭크 목표(2026-12-15)",
+      {c.label for c in _buttons} == {"📊 자세히 보기", "🎯 AI 피드백", "🎯 랭크 목표"},
       [c.label for c in _buttons])
 _selects = [c for c in _view.children if isinstance(c, discord.ui.Select)]
 check("📊 더 보기 드롭다운 (2026-12-14): 시간대·천적·스킬·히트맵·매너",

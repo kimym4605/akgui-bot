@@ -39,6 +39,7 @@ CATEGORIES = {
     "coin": "🪙 악귀코인",
     "scrim": "⚔️ 내전",
     "valorant": "🎯 발로란트",
+    "match": "📊 전적",
     "mission": "📋 미션",
     "voice": "🎙️ 통화",
     "fishing": "🎣 낚시",
@@ -115,6 +116,34 @@ ACHIEVEMENTS = [
     _a("tier_asc",    "초월자 진입",    "초월자 티어 달성",     "🔮", "valorant", "tier_index", 19, "gold"),
     _a("tier_imm",    "불멸 진입",      "불멸 티어 달성",       "❤️‍🔥", "valorant", "tier_index", 22, "platinum"),
     _a("tier_rad",    "레디언트",       "레디언트 달성",        "✨", "valorant", "tier_index", 25, "platinum"),
+
+    # -- 📊 전적 (21) — 2026-12-15 ------------------------------------
+    # 봇에 저장된 경기(📦 전적 저장소, 2026-12-14~)에서 세요(`utils/match_achievements.py`). 저장소가 생기기
+    # 전 경기는 없어서 판수 업적은 그날부터 쌓여요. 대신 에이스·클러치 같은 "한 번이면 되는" 건 저장된
+    # 최근 경기로 바로 열려요. 라운드제 모드만(데스매치 제외). 🎯 목표 달성은 `utils/rank_goal.py`.
+    _a("mt_games_10",  "전적 쌓기",       "저장된 경기 10판",            "📊", "match", "mt_games", 10,  "bronze"),
+    _a("mt_games_100", "발로 중독",       "저장된 경기 100판",           "📊", "match", "mt_games", 100, "silver"),
+    _a("mt_games_300", "발로가 곧 인생",  "저장된 경기 300판",           "📊", "match", "mt_games", 300, "gold"),
+    _a("mt_quad_1",    "쿼드라킬",        "한 라운드 4킬 이상",          "💥", "match", "mt_quads", 1,   "bronze"),
+    _a("mt_quad_10",   "학살 본능",       "한 라운드 4킬 이상 10번",     "💥", "match", "mt_quads", 10,  "silver"),
+    _a("mt_ace_1",     "에이스",          "한 라운드 5킬(에이스)",       "🔥", "match", "mt_aces", 1,    "gold"),
+    _a("mt_ace_5",     "에이스 컬렉터",   "에이스 5번",                  "🔥", "match", "mt_aces", 5,    "platinum"),
+    _a("mt_clutch_1",  "클러치",          "1대2 이상 클러치 승리",       "🧊", "match", "mt_clutches", 1,  "bronze"),
+    _a("mt_clutch_10", "클러치 장인",     "1대2 이상 클러치 10번",       "🧊", "match", "mt_clutches", 10, "silver"),
+    # 등급은 12/15 저장된 244판 실측으로 맞췄어요: 1대3은 등록자 26명 중 18명이 이미 해서 실버,
+    # 1대4는 15번·1대5는 5번 나와서 골드·플래티넘. 한 판 30킬도 9명이라 실버.
+    _a("mt_clutch_v3", "1대3",            "1대3 이상 클러치 승리",       "❄️", "match", "mt_clutch_max", 3, "silver"),
+    _a("mt_clutch_v4", "1대4",            "1대4 이상 클러치 승리",       "🥶", "match", "mt_clutch_max", 4, "gold"),
+    _a("mt_clutch_v5", "혼자서 다 했다",  "1대5 클러치 승리",            "👑", "match", "mt_clutch_max", 5, "platinum"),
+    _a("mt_fk_50",     "오프닝 담당",     "라운드 첫킬 50번",            "⚡", "match", "mt_first_kills", 50,  "silver"),
+    _a("mt_fk_200",    "문을 여는 자",    "라운드 첫킬 200번",           "⚡", "match", "mt_first_kills", 200, "gold"),
+    _a("mt_spike_30",  "스파이크 일꾼",   "스파이크 설치·해체 30번",     "💣", "match", "mt_spike", 30,  "silver"),
+    _a("mt_kills_30",  "서른 킬",         "한 판 30킬 이상",             "🎯", "match", "mt_best_kills", 30, "silver"),
+    _a("mt_mvp_10",    "경기 MVP",        "판 전체 전투 점수 1등 10번",  "🏅", "match", "mt_mvp", 10,  "silver"),
+    _a("mt_mvp_50",    "캐리 머신",       "판 전체 전투 점수 1등 50번",  "🏅", "match", "mt_mvp", 50,  "gold"),
+    _a("mt_streak_5",  "경쟁전 5연승",    "경쟁전 5연승",                "📈", "match", "mt_win_streak", 5,  "silver"),
+    _a("mt_streak_10", "멈추지 않는다",   "경쟁전 10연승",               "🚀", "match", "mt_win_streak", 10, "platinum"),
+    _a("rank_goal",    "목표 달성",       "🎯 랭크 목표 이루기",          "🎯", "match", "rank_goal", 1,  "gold"),
 
     # -- 📋 미션 (4) -----------------------------------------------
     _a("mission_1",   "첫 미션",        "미션 1개 완료",   "📋", "mission", "mission_total", 1,   "bronze"),

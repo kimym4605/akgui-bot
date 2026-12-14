@@ -271,6 +271,31 @@ async def check_lose_streak(bot, user_id: int, matches: list[dict], stats_of) ->
         return False
 
 
+async def _announce_match_achievements(channel, user_id: int, display: str) -> None:
+    """🏆 경기를 올린 뒤 업적을 판정해요(2026-12-15). 새로 열린 **📊 전적 업적**만 경기 알림 채널에 한 줄로.
+
+    다른 분야 업적도 이때 같이 열릴 수 있는데(보상도 그때 들어가요), 경기와 상관없어서 알리지 않아요 —
+    `/프로필`·`/업적`을 열면 보여요. 티어·생일처럼 디스코드에서 오는 값은 여기선 0으로 둬요
+    (판정은 '넘었나'만 봐서, 0이라고 이미 열린 업적이 닫히진 않아요)."""
+    try:
+        from utils import achievement_store
+        stats = await achievement_store.collect_stats(user_id, riot_linked=True)
+        newly = await achievement_store.evaluate(user_id, stats)
+    except Exception:                                    # noqa: BLE001
+        log.warning("🏆 경기 뒤 업적 판정 실패 (user=%s)", user_id, exc_info=True)
+        return
+    shown = [a for a in newly if a["category"] == "match"]
+    if not shown:
+        return
+    coins = sum(a["reward"] for a in shown)
+    names = " · ".join(f"{a['emoji']} **{a['name']}**" for a in shown)
+    text = f"🏆 **{display}** 님 업적 달성! {names}" + (f" (+{coins}코인)" if coins else "")
+    try:
+        await channel.send(text, silent=True, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+        log.warning("🏆 업적 알림 전송 실패 (user=%s)", user_id, exc_info=True)
+
+
 async def post_new_matches(
     bot, user_id: int, riot_id: str, matches: list[dict], stats_of, rr_lookup=None
 ) -> int:
@@ -358,8 +383,17 @@ async def post_new_matches(
         # 🎬 하이라이트(2026-12-14): 에이스·멀티킬·1대N 클러치·첫킬. 같은 응답에 든 킬 기록으로
         #    계산만 해요(호출 0회). 못 만들면 None이라 카드는 그대로 나가요(`utils/match_highlights.py`).
         highlight = match_highlights.text_for(match, riot_id)
-        rr_line = rr_text(rr_by_match.get((match.get("metadata") or {}).get("matchid"))) if _is_competitive(match) else None
-        highlight = "\n".join(x for x in (rr_line, highlight) if x) or None
+        rr_entry = rr_by_match.get((match.get("metadata") or {}).get("matchid")) if _is_competitive(match) else None
+        rr_line = rr_text(rr_entry) if rr_entry else None
+        # 🎯 랭크 목표 달성(2026-12-15) — 이 판으로 목표 티어에 처음 닿았으면 한 줄(`utils/rank_goal.py`).
+        goal_line = None
+        if rr_entry:
+            try:
+                from utils import rank_goal
+                goal_line = await rank_goal.check_after_match(user_id, rr_entry)
+            except Exception:                            # noqa: BLE001
+                log.warning("🎯 랭크 목표 확인 실패 (user=%s)", user_id, exc_info=True)
+        highlight = "\n".join(x for x in (rr_line, goal_line, highlight) if x) or None
         if png is not None:
             embed.description = highlight
             embed.clear_fields()
@@ -389,4 +423,5 @@ async def post_new_matches(
     await match_feed_store.mark(user_id, [p for p in posted if p])
     if posted:
         log.info("🔔 %s 님의 경기 %d건을 올렸어요", riot_id, len(posted))
+        await _announce_match_achievements(channel, user_id, display)
     return len(posted)
