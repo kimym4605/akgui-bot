@@ -31,7 +31,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from utils import agwi_weekly_store, duo_stats, profile_service, stat_art
+from utils import agwi_weekly_store, duo_stats, profile_service, stat_art, week_records
 from utils.channel_check import get_allowed_channel_id
 
 log = logging.getLogger(__name__)
@@ -173,6 +173,19 @@ def build_duo_embed(week: str, duos: list[dict]) -> discord.Embed:
     return embed
 
 
+RECORDS_COLOR = discord.Color(0xFFB020)
+
+
+def build_records_embed(week: str, r: dict) -> discord.Embed:
+    """🏆 지난주 기록 순위 (2026-12-14). `r`은 `week_records.weekly` 결과."""
+    embed = discord.Embed(title=f"🏆 {week} 주간 기록", color=RECORDS_COLOR,
+                          description=f"경기 알림 하이라이트를 일주일 모았어요 · {r.get('players', 0)}명 참여")
+    for name, value in week_records.field_lines(r):
+        embed.add_field(name=name, value=value, inline=False)
+    embed.set_footer(text="경쟁전·일반전 등 라운드제 모드 · 라이엇 계정을 등록한 사람만 · 클러치는 1대2 이상 이긴 라운드")
+    return embed
+
+
 class WeeklyMVP(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -237,6 +250,21 @@ class WeeklyMVP(commands.Cog):
         await channel.send(content=f"🤝 <@{top['a_id']}> <@{top['b_id']}>", embed=build_duo_embed(week, duos))
         return f"{channel.mention}에 최고의 듀오를 발표했어요 ({top['games']}판 {top['wins']}승)"
 
+    async def announce_records(self, guild: discord.Guild, week: str) -> str:
+        """🏆 지난주 기록 순위(⚡첫킬왕·🧊클러치왕·🔥에이스)를 발표해요. 결과 설명을 돌려줘요."""
+        members = {m.id for m in guild.members}
+        r = await week_records.weekly(week, duo_stats.registered_accounts(members))
+        if not r:
+            return f"{week}에는 발표할 주간 기록이 없어요."
+        channel_id = get_allowed_channel_id(
+            CHANNEL_GROUP, CHANNEL_ENV, fallback_group=CHANNEL_FALLBACK)
+        channel = guild.get_channel(channel_id) if channel_id else None
+        if channel is None:
+            return "주간 기록을 발표할 채널이 없어요."
+        # 🔕 멘션이 여러 명이라 알림은 안 울려요(임베드 안 멘션은 원래 안 울려요).
+        await channel.send(embed=build_records_embed(week, r))
+        return f"{channel.mention}에 주간 기록을 발표했어요"
+
     # ------------------------------------------------------------------
     @app_commands.command(
         name="주간mvp",
@@ -256,7 +284,8 @@ class WeeklyMVP(commands.Cog):
         week = (주차 or "").strip() or agwi_weekly_store.previous_week_key()
         result = await self.announce(interaction.guild, week)
         duo = await self.announce_duo(interaction.guild, week)
-        await interaction.followup.send(f"{result}\n{duo}", ephemeral=True)
+        records = await self.announce_records(interaction.guild, week)
+        await interaction.followup.send(f"{result}\n{duo}\n{records}", ephemeral=True)
 
     # ------------------------------------------------------------------
     @tasks.loop(time=SEND_AT)
@@ -276,6 +305,10 @@ class WeeklyMVP(commands.Cog):
                 log.info("🤝 최고의 듀오: %s", await self.announce_duo(guild, week))
             except Exception:  # noqa: BLE001
                 log.warning("🤝 최고의 듀오 발표 실패 (guild=%s)", guild.id, exc_info=True)
+            try:
+                log.info("🏆 주간 기록: %s", await self.announce_records(guild, week))
+            except Exception:  # noqa: BLE001
+                log.warning("🏆 주간 기록 발표 실패 (guild=%s)", guild.id, exc_info=True)
 
     @announce_loop.before_loop
     async def before_announce(self):
