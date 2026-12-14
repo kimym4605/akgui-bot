@@ -385,6 +385,8 @@ def install(rec, *, delay=0.0, fresh=None, raises=None, stored=True, stored_unra
     rank_cog.henrik_api.detect_region = fake_detect
     rank_cog.match_store.load_for_report = fake_load
     rank_cog.match_store.recent_rr = _mk_async(lambda name, tag, limit=10: RR_HIST)
+    rank_cog.duo_stats.partners = _mk_async(lambda *a, **k: [{"user_id": 77, "games": 5, "wins": 4}])
+    rank_cog.duo_stats.registered_accounts = lambda members=None: {}
     DETAIL_CALLS.clear()
     rank_cog.match_store.with_details = _mk_async(lambda ms: DETAIL_CALLS.append(len(ms)) or ms)
     rank_cog.get_account = lambda uid: (NAME, TAG)
@@ -438,6 +440,7 @@ check("새 기록 숫자(K/D 2.00)", "**2.00**" in embed_desc(a.sent[0].kwargs),
 check("저장소는 읽지도 않는다", a.stored_loads == 0, a.stored_loads)
 check("🎬 새 기록엔 킬 기록이 이미 있어 상세를 안 읽는다", DETAIL_CALLS == [], DETAIL_CALLS)
 _fields = {f.name: f.value for f in a.sent[0].kwargs["embed"].fields}
+check("🤝 함께한 사람 칸", (_fields.get("🤝 함께한 사람") or "").startswith("<@77> · 5판 4승 (80%)"), _fields)
 check("📈 랭크 흐름: 최근 3판 RR 합 +21", "최근 3판 RR **+21**" in (_fields.get("📈 랭크 흐름") or ""), _fields)
 
 

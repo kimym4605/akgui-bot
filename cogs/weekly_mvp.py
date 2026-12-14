@@ -31,7 +31,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from utils import agwi_weekly_store, profile_service, stat_art
+from utils import agwi_weekly_store, duo_stats, profile_service, stat_art
 from utils.channel_check import get_allowed_channel_id
 
 log = logging.getLogger(__name__)
@@ -150,6 +150,29 @@ async def hand_over_role(guild: discord.Guild, winner: discord.Member) -> bool:
         return False
 
 
+DUO_COLOR = discord.Color(0x3DD6C6)
+MEDALS = ("🥇", "🥈", "🥉")
+
+
+def build_duo_embed(week: str, duos: list[dict]) -> discord.Embed:
+    """🤝 지난주 최고의 듀오 (2026-12-14). `duos`는 `duo_stats.best_duos` 결과(1등부터)."""
+    top = duos[0]
+    rate = round(top["wins"] / top["games"] * 100)
+    embed = discord.Embed(
+        title=f"🤝 {week} 최고의 듀오",
+        description=(f"<@{top['a_id']}> + <@{top['b_id']}>\n"
+                     f"같이 **{top['games']}판 {top['wins']}승** · 승률 **{rate}%**"),
+        color=DUO_COLOR,
+    )
+    if len(duos) > 1:
+        embed.add_field(name="그다음", value="\n".join(
+            f"{MEDALS[i]} <@{d['a_id']}> + <@{d['b_id']}> · {d['games']}판 {d['wins']}승"
+            for i, d in enumerate(duos[1:], start=1)), inline=False)
+    embed.set_footer(text=f"같은 파티로 큐를 돌린 판 · {duo_stats.MIN_DUO_GAMES}판 이상 · 이긴 판 → 승률 순 · "
+                          "라이엇 계정을 등록한 사람만")
+    return embed
+
+
 class WeeklyMVP(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -199,6 +222,21 @@ class WeeklyMVP(commands.Cog):
         note = "" if given else "\n⚠️ 역할은 권한이 없어 못 줬어요."
         return f"{channel.mention}에 발표했어요 — **{member.display_name}** 님{note}"
 
+    async def announce_duo(self, guild: discord.Guild, week: str) -> str:
+        """🤝 지난주 최고의 듀오를 발표해요(MVP 바로 뒤). 결과 설명을 돌려줘요."""
+        members = {m.id for m in guild.members}
+        duos = await duo_stats.best_duos(week, duo_stats.registered_accounts(members))
+        if not duos:
+            return f"{week}에는 {duo_stats.MIN_DUO_GAMES}판 이상 같이 한 듀오가 없어요."
+        channel_id = get_allowed_channel_id(
+            CHANNEL_GROUP, CHANNEL_ENV, fallback_group=CHANNEL_FALLBACK)
+        channel = guild.get_channel(channel_id) if channel_id else None
+        if channel is None:
+            return "최고의 듀오를 발표할 채널이 없어요."
+        top = duos[0]
+        await channel.send(content=f"🤝 <@{top['a_id']}> <@{top['b_id']}>", embed=build_duo_embed(week, duos))
+        return f"{channel.mention}에 최고의 듀오를 발표했어요 ({top['games']}판 {top['wins']}승)"
+
     # ------------------------------------------------------------------
     @app_commands.command(
         name="주간mvp",
@@ -217,7 +255,8 @@ class WeeklyMVP(commands.Cog):
 
         week = (주차 or "").strip() or agwi_weekly_store.previous_week_key()
         result = await self.announce(interaction.guild, week)
-        await interaction.followup.send(result, ephemeral=True)
+        duo = await self.announce_duo(interaction.guild, week)
+        await interaction.followup.send(f"{result}\n{duo}", ephemeral=True)
 
     # ------------------------------------------------------------------
     @tasks.loop(time=SEND_AT)
@@ -232,6 +271,11 @@ class WeeklyMVP(commands.Cog):
                 log.info("🏅 주간 MVP: %s", result)
             except Exception:  # noqa: BLE001
                 log.warning("🏅 주간 MVP 발표 실패 (guild=%s)", guild.id, exc_info=True)
+            # 🤝 MVP가 실패해도 듀오는 따로 발표해요(서로 다른 데이터라 한쪽 사고가 다른 쪽을 막으면 안 돼요).
+            try:
+                log.info("🤝 최고의 듀오: %s", await self.announce_duo(guild, week))
+            except Exception:  # noqa: BLE001
+                log.warning("🤝 최고의 듀오 발표 실패 (guild=%s)", guild.id, exc_info=True)
 
     @announce_loop.before_loop
     async def before_announce(self):

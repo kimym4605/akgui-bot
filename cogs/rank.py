@@ -12,7 +12,7 @@ from discord.ext import commands
 import aiohttp
 
 from utils import (
-    agwi_weekly_store, henrik_api, match_highlights, match_store, rank_timing_store, riot_account_store, stat_art, valorant_coach,
+    agwi_weekly_store, duo_stats, henrik_api, match_highlights, match_store, rank_timing_store, riot_account_store, stat_art, valorant_coach,
 )
 from utils.channel_check import restrict_to_channel
 from utils.rank_stats_store import get_kd_percentile, get_sample_size, record_stats
@@ -906,6 +906,19 @@ class Rank(commands.Cog):
             trend = rank_trend_text(mmr_data.get("peak"), rr_hist)
             if trend:
                 embed.add_field(name="📈 랭크 흐름", value=trend, inline=False)
+
+        # 🤝 함께한 사람(2026-12-14): 같은 파티로 큐를 돌린 **서버 등록자** 상위 3명(`utils/duo_stats.py`).
+        #    저장된 경기만 읽어요(호출 0회). 실패하면 이 칸만 빠져요.
+        try:
+            guild = getattr(interaction, "guild", None)
+            members = {m.id for m in guild.members} if guild is not None else None
+            mates = await duo_stats.partners(닉네임, 태그, duo_stats.registered_accounts(members))
+            duo = duo_stats.partners_text(mates)
+        except Exception:  # noqa: BLE001
+            log.warning("🤝 함께한 사람 칸 실패 (%s#%s)", 닉네임, 태그, exc_info=True)
+            duo = None
+        if duo:
+            embed.add_field(name="🤝 함께한 사람", value=duo, inline=False)
         if role_sync_note:
             embed.add_field(name="티어 역할", value=role_sync_note, inline=False)
         if position_sync_note:
