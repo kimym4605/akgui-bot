@@ -15,6 +15,7 @@
   먼저 들어가서 이긴 사람"이라 그게 맞아요. 대신 첫 교전 승률을 옆에 적어요.
 - 🧊 클러치왕 = 1대2 이상 클러치 **횟수**(같으면 가장 큰 N).
 - 🔥 에이스 = 에이스 횟수. 아무도 없으면 💥 4킬로 대신해요.
+- 💣 스파이크 장인 = 설치+해체 **횟수**(같으면 해체가 많은 쪽 — 해체가 더 어려워요). (2026-12-14 추가)
 - 상세가 없는 경기(120일 지남·저장 실패)는 건너뛰어요.
 - 🚨 메모리: 한 주 경기 상세를 한꺼번에 풀지 않고 `BATCH`개씩 풀고 버려요(봇 RAM 512MB).
 """
@@ -33,7 +34,8 @@ TOP = 3
 
 
 def _empty() -> dict:
-    return {"games": 0, "rounds": 0, "first_kills": 0, "first_deaths": 0, "aces": 0, "quads": 0, "clutches": []}
+    return {"games": 0, "rounds": 0, "first_kills": 0, "first_deaths": 0, "aces": 0, "quads": 0, "clutches": [],
+            "plants": 0, "defuses": 0}
 
 
 def tally_match(match: dict, keys: set[str], totals: dict) -> None:
@@ -53,8 +55,8 @@ def tally_match(match: dict, keys: set[str], totals: dict) -> None:
             continue
         t = totals[key]
         t["games"] += 1
-        for k in ("rounds", "first_kills", "first_deaths", "aces", "quads"):
-            t[k] += h[k]
+        for k in ("rounds", "first_kills", "first_deaths", "aces", "quads", "plants", "defuses"):
+            t[k] += h.get(k, 0)
         t["clutches"] += h["clutches"]
 
 
@@ -91,7 +93,9 @@ def rank(totals: dict, top: int = TOP) -> dict:
                 key=lambda r: (len(r[1]["clutches"]), max(r[1]["clutches"])), reverse=True)[:top]
     ace_key, label = ("aces", "에이스") if any(t["aces"] for _, t in rows) else ("quads", "4킬")
     ac = sorted((r for r in rows if r[1][ace_key] > 0), key=lambda r: r[1][ace_key], reverse=True)[:top]
-    return {"first_kills": fk, "clutches": cl, "aces": ac, "aces_key": ace_key, "aces_label": label}
+    sp = sorted((r for r in rows if r[1].get("plants", 0) + r[1].get("defuses", 0) > 0),
+                key=lambda r: (r[1]["plants"] + r[1]["defuses"], r[1]["defuses"]), reverse=True)[:top]
+    return {"first_kills": fk, "clutches": cl, "aces": ac, "aces_key": ace_key, "aces_label": label, "spike": sp}
 
 
 async def weekly(week: str, accounts: dict[str, int]) -> dict | None:
@@ -105,14 +109,15 @@ async def weekly(week: str, accounts: dict[str, int]) -> dict | None:
         log.warning("🏆 주간 기록 계산 실패 (%s)", week, exc_info=True)
         return None
     r = rank(totals)
-    if not (r["first_kills"] or r["clutches"] or r["aces"]):
+    if not (r["first_kills"] or r["clutches"] or r["aces"] or r["spike"]):
         return None
-    for cat in ("first_kills", "clutches", "aces"):
+    for cat in CATEGORIES:
         r[cat] = [(accounts[k], t) for k, t in r[cat] if k in accounts]
     r["players"] = sum(1 for t in totals.values() if t["games"])
     return r
 
 
+CATEGORIES = ("first_kills", "clutches", "aces", "spike")
 MEDALS = ("🥇", "🥈", "🥉")
 
 
@@ -134,4 +139,7 @@ def field_lines(r: dict) -> list[tuple[str, str]]:
     if r["aces"]:
         icon = "🔥" if r["aces_key"] == "aces" else "💥"
         out.append((f"{icon} {r['aces_label']}", lines(r["aces"], lambda t: f"**{t[r['aces_key']]}회**")))
+    if r.get("spike"):
+        out.append(("💣 스파이크 장인", lines(
+            r["spike"], lambda t: f"**{t['plants'] + t['defuses']}회** (설치 {t['plants']} · 해체 {t['defuses']})")))
     return out

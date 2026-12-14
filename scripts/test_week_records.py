@@ -84,6 +84,11 @@ check("에이스가 아무도 없으면 4킬로", r["aces_key"] == "quads" and [
 check("0회는 순위에 안 나옴", all(k != "d" for cat in ("first_kills", "clutches", "aces") for k, _ in r[cat]))
 tot["d"]["aces"] = 1
 check("에이스가 한 명이라도 있으면 에이스", wr.rank(tot)["aces_key"] == "aces")
+tot["a"].update(plants=3, defuses=1)
+tot["b"].update(plants=2, defuses=2)
+tot["c"].update(plants=5, defuses=0)
+check("💣 스파이크: 설치+해체 많은 순, 같으면 해체 많은 쪽 (c 5 → b 4(해체2) → a 4(해체1)), 0회 제외",
+      [k for k, _ in wr.rank(tot)["spike"]] == ["c", "b", "a"], [k for k, _ in wr.rank(tot)["spike"]])
 
 print("\n[3] 모으기")
 
@@ -134,6 +139,16 @@ lines = wr.field_lines(r)
 check("빈 부문(에이스)은 빠짐", [n for n, _ in lines] == ["⚡ 첫킬왕", "🧊 클러치왕"], lines)
 check("첫킬 줄", lines[0][1] == "🥇 <@1> · **14회** (첫 교전 58%)", lines[0][1])
 check("클러치 줄 (최고 N)", lines[1][1] == "🥇 <@2> · **2회** (최고 1대3)", lines[1][1])
+r_sp = {**r, "spike": [(3, T(plants=5, defuses=2))]}
+sp_lines = wr.field_lines(r_sp)
+check("💣 스파이크 장인 칸 (맨 아래)", sp_lines[-1] == ("💣 스파이크 장인", "🥇 <@3> · **7회** (설치 5 · 해체 2)"),
+      sp_lines[-1])
+r_only = {"first_kills": [], "clutches": [], "aces": [], "aces_key": "aces", "aces_label": "에이스",
+          "spike": [("me#kr", T(plants=1))]}
+wr.rank = lambda totals, top=wr.TOP: r_only
+wr.match_store._matches = FakeCol(summaries[:1])
+res = asyncio.run(wr.weekly("2026-W51", {"me#kr": 7}))
+check("스파이크만 있어도 발표한다 (디스코드 ID로 바뀜)", res and res["spike"][0][0] == 7, res and res.get("spike"))
 
 from cogs import weekly_mvp  # noqa: E402
 

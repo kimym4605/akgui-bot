@@ -213,6 +213,54 @@ check("이상한 판이 섞여도 터지지 않는다",
       mh.style_summary([None, {}, g1, {"metadata": {"mode_id": "competitive"}, "kills": [None]}], "me", "KR1")["games"] == 1)
 
 
+print("\n[9] 💰 경제 · 💣 설치·해체")
+
+
+def econ_match(loadouts, winners, plants=(), defuses=(), mode="competitive"):
+    """loadouts[i] = 그 라운드 **우리 팀(Red)** 각자의 장비값. 적 팀은 늘 4000.
+    plants/defuses = 내가 설치/해체한 라운드 번호."""
+    m = match([[(100, "me", "b1")] for _ in loadouts], winners, mode=mode)
+    for i, r in enumerate(m["rounds"]):
+        r["player_stats"] = ([{"player_puuid": p, "economy": {"loadout_value": loadouts[i]}} for p in RED]
+                             + [{"player_puuid": p, "economy": {"loadout_value": 4000}} for p in BLUE])
+        r["plant_events"] = {"planted_by": {"puuid": "me" if i in plants else "r2"}}
+        r["defuse_events"] = {"defused_by": {"puuid": "me"} if i in defuses else None}
+    return m
+
+
+# 14라운드: 0·12는 피스톨, 1~3 에코(1500), 4~11 풀바이(4200), 13 하프바이(2800)
+lo = [800, 1500, 1500, 1500] + [4200] * 8 + [800, 2800]
+win = ["Red", "Blue", "Red", "Blue"] + ["Red"] * 6 + ["Blue"] * 2 + ["Blue", "Red"]
+h = H(econ_match(lo, win, plants={4, 5, 7}, defuses={10}))
+check("피스톨 = 0·12번 라운드 (1승 1패)", (h["pistol_played"], h["pistol_won"]) == (2, 1), h)
+check("에코 3판 1승 (피스톨은 에코로 안 셈)", (h["eco_played"], h["eco_won"]) == (3, 1), h)
+check("풀바이 8판 6승 · 하프바이(2800)는 어디에도 안 셈", (h["full_played"], h["full_won"]) == (8, 6), h)
+check("설치 3 · 해체 1 (남이 설치한 건 안 셈)", (h["plants"], h["defuses"]) == (3, 1), h)
+hs = H(econ_match([800] * 6, ["Red"] * 6, mode="swiftplay"))
+check("신속 플레이 피스톨은 0·4번", hs["pistol_played"] == 2, hs)
+hr = H(econ_match([4000] * 4, ["Red"] * 4, plants={1}, mode="spikerush"))
+check("스파이크 러시는 경제 안 셈 · 설치는 셈", hr["pistol_played"] == hr["full_played"] == 0 and hr["plants"] == 1, hr)
+h_old = H(match([ace, quad], ["Red", "Red"]))
+check("장비값·설치 기록 없는 옛 경기: 피스톨만 세고 나머지 0",
+      h_old["pistol_played"] == 1 and h_old["eco_played"] == h_old["plants"] == 0, h_old)
+txt = mh.highlight_text(h)
+check("경기 알림 작은 줄에 설치·해체", txt.endswith("-# ⚡ 첫킬 14 · 💀 첫데스 0 · 💣 설치 3 · ✂️ 해체 1"), txt)
+check("설치·해체 0이면 작은 줄 그대로", mh.highlight_text(h_old).endswith("💀 첫데스 0"), mh.highlight_text(h_old))
+s = mh.style_summary([econ_match(lo, win, plants={4, 5, 7}, defuses={10})] * 3, "me", "KR1")
+txt = mh.style_text(s)
+print("     " + txt.replace("\n", "\n     "))
+check("/전적 경제 줄", "💰 피스톨 승률 **50%** (3/6) · 에코 3승/9판 · 풀바이 승률 75%" in txt, txt)
+check("/전적 설치·해체 줄", "💣 스파이크 설치 **9** · ✂️ 해체 **3**" in txt, txt)
+weird_rounds = {**econ_match(lo, win), "rounds": [None, {"player_stats": [None, {"economy": None}]},
+                                                  {"plant_events": "x", "defuse_events": {"defused_by": None}}]}
+try:
+    H(weird_rounds)
+    ok = True
+except Exception as e:  # noqa: BLE001
+    ok, _ = False, print("     터짐:", repr(e))
+check("🚨 이상한 라운드 데이터로도 경제 계산이 안 터진다", ok)
+
+
 print("\n" + "=" * 50)
 if failures:
     print(f"❌ 실패 {len(failures)}건")

@@ -18,6 +18,8 @@
 | 🔥 에이스 / 💥 4킬 / ✨ 3킬 | 한 라운드에 **적을** 5·4·3명 잡음 (팀킬은 안 셈) |
 | 🧊 1대N 클러치 | 우리 팀에 **나 혼자** 남은 순간 적이 N명(≥2) 살아 있었고, **그 라운드를 우리 팀이 이김** |
 | ⚡ 첫킬 / 💀 첫데스 | 그 라운드에서 **가장 먼저 나온 킬**의 킬러/희생자가 나 |
+| 💰 피스톨·에코·풀바이 | 라운드 승패를 우리 팀 평균 장비값으로 나눠 셈 (`_economy_and_spike`, 12/14 추가) |
+| 💣 설치 / ✂️ 해체 | `plant_events.planted_by` / `defuse_events.defused_by`가 나 (12/14 추가) |
 
 ⚠️ 알고 둔 한계:
 - 세이지 부활은 킬 기록에 안 나와요. 부활한 사람이 있으면 "혼자 남음" 판단이 틀릴 수 있어요(드물어요).
@@ -31,6 +33,15 @@ from collections import defaultdict
 # 라운드제 모드만 봐요. (데스매치·팀 데스매치(hurm)는 라운드·클러치 개념이 달라요)
 ROUND_MODES = frozenset({"competitive", "unrated", "swiftplay", "premier", "custom", "spikerush", "newmap"})
 MIN_CLUTCH = 2          # 1대N에서 N이 이 이상이어야 하이라이트로 쳐요
+
+# 💰 경제 (2026-12-14) — 라운드마다 선수별 `player_stats[].economy.loadout_value`(그 라운드 장비값)가 와요.
+# 피스톨 = 첫 라운드와 후반 첫 라운드. 후반은 대부분 13라운드(인덱스 12)부터, 신속 플레이는 5라운드부터.
+HALF_AT = {"swiftplay": 4}
+HALF_AT_DEFAULT = 12
+NO_ECONOMY_MODES = frozenset({"spikerush"})   # 모두 같은 무기를 받아서 경제가 없어요
+# 우리 팀 **평균** 장비값으로 나눠요. (밴달+풀실드 ≈ 3,900 · 클래식+라이트실드 ≈ 1,000)
+ECO_MAX = 2000          # 이 미만이면 에코
+FULL_MIN = 3900         # 이 이상이면 풀바이 (사이는 하프바이·포스라 따로 안 셈)
 
 
 def _lower(s) -> str:
@@ -75,6 +86,7 @@ def player_highlights(match: dict, name: str, tag: str) -> dict | None:
 
     out = {"aces": 0, "quads": 0, "triples": 0, "clutches": [], "first_kills": 0, "first_deaths": 0,
            "rounds": len(rounds)}
+    out.update(_economy_and_spike(rounds, mode, my_id, my_team, team_of))
     for r_idx, events in by_round.items():
         events.sort(key=lambda k: k.get("kill_time_in_round") or 0)
         first = events[0]
@@ -103,10 +115,58 @@ def player_highlights(match: dict, name: str, tag: str) -> dict | None:
                 alive[team].discard(victim)
             if clutch_n is None and alive[my_team] == {my_id}:
                 clutch_n = len(alive[enemy_team])      # 혼자 남은 그 순간의 적 수
-        winner = _lower((rounds[r_idx] if 0 <= r_idx < len(rounds) else {}).get("winning_team"))
+        rd = rounds[r_idx] if 0 <= r_idx < len(rounds) else None
+        winner = _lower(rd.get("winning_team") if isinstance(rd, dict) else "")
         if clutch_n and clutch_n >= MIN_CLUTCH and winner == my_team:
             out["clutches"].append(clutch_n)
     out["clutches"].sort(reverse=True)
+    return out
+
+
+ECON_KEYS = ("pistol_played", "pistol_won", "eco_played", "eco_won", "full_played", "full_won",
+             "plants", "defuses")
+
+
+def _economy_and_spike(rounds: list, mode: str, my_id: str, my_team: str, team_of: dict) -> dict:
+    """💰 피스톨·에코·풀바이 라운드 승패와 💣 스파이크 설치·해체 횟수 (2026-12-14).
+
+    - 피스톨 라운드는 장비값과 상관없이 피스톨로만 세요(에코·풀바이에 안 넣음).
+    - 에코·풀바이는 **우리 팀 평균 장비값**으로 나눠요. 장비값이 없는 라운드는 건너뛰어요.
+    - 설치·해체는 `plant_events.planted_by` / `defuse_events.defused_by`가 나인 라운드 수."""
+    out = dict.fromkeys(ECON_KEYS, 0)
+    half = HALF_AT.get(mode, HALF_AT_DEFAULT)
+    economy = mode not in NO_ECONOMY_MODES
+    for i, r in enumerate(rounds):
+        if not isinstance(r, dict):
+            continue
+        plant = r.get("plant_events") if isinstance(r.get("plant_events"), dict) else {}
+        defuse = r.get("defuse_events") if isinstance(r.get("defuse_events"), dict) else {}
+        if (plant.get("planted_by") or {}).get("puuid") == my_id:
+            out["plants"] += 1
+        if (defuse.get("defused_by") or {}).get("puuid") == my_id:
+            out["defuses"] += 1
+        if not economy:
+            continue
+        won = _lower(r.get("winning_team")) == my_team
+        if i in (0, half):
+            out["pistol_played"] += 1
+            out["pistol_won"] += won
+            continue
+        vals = []
+        for ps in r.get("player_stats") or []:
+            if isinstance(ps, dict) and team_of.get(ps.get("player_puuid")) == my_team:
+                v = (ps.get("economy") or {}).get("loadout_value")
+                if isinstance(v, (int, float)):
+                    vals.append(v)
+        if not vals:
+            continue
+        avg = sum(vals) / len(vals)
+        if avg < ECO_MAX:
+            out["eco_played"] += 1
+            out["eco_won"] += won
+        elif avg >= FULL_MIN:
+            out["full_played"] += 1
+            out["full_won"] += won
     return out
 
 
@@ -132,7 +192,12 @@ def highlight_text(h: dict | None) -> str | None:
     if h["triples"]:
         big.append(f"✨ 3킬{times(h['triples'])}")
     lines = [" · ".join(big)] if big else []
-    lines.append(f"-# ⚡ 첫킬 {h['first_kills']} · 💀 첫데스 {h['first_deaths']}")
+    small = f"-# ⚡ 첫킬 {h['first_kills']} · 💀 첫데스 {h['first_deaths']}"
+    if h.get("plants"):
+        small += f" · 💣 설치 {h['plants']}"
+    if h.get("defuses"):
+        small += f" · ✂️ 해체 {h['defuses']}"
+    lines.append(small)
     return "\n".join(lines)
 
 
@@ -177,7 +242,7 @@ def style_summary(matches: list, name: str, tag: str) -> dict | None:
     `{"games", "rounds", "first_kills", "first_deaths", "aces", "quads", "triples",
       "clutches": [N, ...], "weapons": [(이름, 킬), ...] 많은 순, "kills"}`"""
     total = {"games": 0, "rounds": 0, "first_kills": 0, "first_deaths": 0, "aces": 0, "quads": 0,
-             "triples": 0, "clutches": [], "kills": 0}
+             "triples": 0, "clutches": [], "kills": 0, **dict.fromkeys(ECON_KEYS, 0)}
     weapons: dict[str, int] = defaultdict(int)
     for m in matches or []:
         try:
@@ -188,7 +253,7 @@ def style_summary(matches: list, name: str, tag: str) -> dict | None:
         except Exception:  # noqa: BLE001 — 이상한 판 하나 때문에 전체를 버리진 않아요
             continue
         total["games"] += 1
-        for key in ("rounds", "first_kills", "first_deaths", "aces", "quads", "triples"):
+        for key in ("rounds", "first_kills", "first_deaths", "aces", "quads", "triples", *ECON_KEYS):
             total[key] += h[key]
         total["clutches"] += h["clutches"]
         for w, n in wk.items():
@@ -218,6 +283,18 @@ def style_text(s: dict | None) -> str | None:
         if s[key]:
             big.append(f"{label} {s[key]}")
     lines.append(" · ".join(big) if big else "-# 클러치·멀티킬은 아직 없어요")
+    econ = []
+    if s.get("pistol_played"):
+        econ.append(f"💰 피스톨 승률 **{round(s['pistol_won'] / s['pistol_played'] * 100)}%** "
+                    f"({s['pistol_won']}/{s['pistol_played']})")
+    if s.get("eco_played"):
+        econ.append(f"에코 {s['eco_won']}승/{s['eco_played']}판")
+    if s.get("full_played"):
+        econ.append(f"풀바이 승률 {round(s['full_won'] / s['full_played'] * 100)}%")
+    if econ:
+        lines.append(" · ".join(econ))
+    if s.get("plants") or s.get("defuses"):
+        lines.append(f"💣 스파이크 설치 **{s.get('plants', 0)}** · ✂️ 해체 **{s.get('defuses', 0)}**")
     if s["kills"]:
         top = [(w, n) for w, n in s["weapons"] if w != ABILITY][:2]
         if top:
