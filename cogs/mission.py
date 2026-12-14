@@ -502,10 +502,28 @@ class Mission(commands.Cog):
         #    않게 하는 건 `match_feed`가 자기 쪽 시간 가드로 해요.
         # 🚨 알림이 터져도 **미션 판정은 계속돼야** 해요. 코인 지급이 부가 기능 때문에
         #    막히면 안 되니 통째로 감싸요.
+        async def rr_lookup() -> dict:
+            # 📈 올릴 경쟁전이 있을 때만 `match_feed`가 불러요(2026-12-14). 받은 응답은
+            #    전적 저장소(`val_rr`)에도 쌓여요 — henrik_api 고리가 알아서 넘겨요.
+            api_key = os.getenv("HENRIKDEV_API_KEY")
+            if not api_key:
+                return {}
+            region = riot_account_store.get_region(user_id) or DEFAULT_REGION
+            status, payload = await henrik_api.request(
+                await self._get_session(),
+                f"/valorant/v1/mmr-history/{region}/{name}/{tag}",
+                headers={"Authorization": api_key},
+                max_retry_wait=90.0,
+            )
+            if status != 200:
+                return {}
+            return {e.get("match_id"): e for e in (payload.get("data") or []) if isinstance(e, dict)}
+
         try:
             await match_feed.post_new_matches(
                 self.bot, user_id, f"{name}#{tag}", matches,
                 lambda m: _extract_player_match_stats(m, name, tag),
+                rr_lookup=rr_lookup,
             )
         except Exception:  # noqa: BLE001
             log.warning("🔔 경기 알림 중 오류 (user=%s)", user_id, exc_info=True)

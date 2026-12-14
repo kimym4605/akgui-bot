@@ -672,7 +672,7 @@ class Rank(commands.Cog):
             return None
         mmr_doc = stored.get("mmr") or {}
         if isinstance(mmr_doc.get("current"), dict):
-            mmr_data = {"current": mmr_doc["current"]}
+            mmr_data = {"current": mmr_doc["current"], "peak": mmr_doc.get("peak")}
         else:
             # 랭크 정보를 한 번도 못 받아 둔 계정이면, 가장 최근 경쟁전에서 그 판 티어라도 꺼내요(RR은 몰라요).
             mmr_data = _tier_from_matches(stored.get("competitive") or [], 닉네임, 태그)
@@ -895,6 +895,17 @@ class Rank(commands.Cog):
             style = None
         if style:
             embed.add_field(name="🎬 플레이 스타일", value=style, inline=False)
+
+        # 📈 랭크 흐름(2026-12-14): 시즌 최고 티어(랭크 응답에 원래 있던 값) + 최근 경쟁전 RR 변화
+        #    (경기 알림이 받아 둔 `val_rr`). 둘 다 호출 0회. 일반전만 볼 땐 안 붙여요.
+        if not unrated_only:
+            try:
+                rr_hist = await match_store.recent_rr(닉네임, 태그, RR_TREND_GAMES)
+            except Exception:  # noqa: BLE001
+                rr_hist = []
+            trend = rank_trend_text(mmr_data.get("peak"), rr_hist)
+            if trend:
+                embed.add_field(name="📈 랭크 흐름", value=trend, inline=False)
         if role_sync_note:
             embed.add_field(name="티어 역할", value=role_sync_note, inline=False)
         if position_sync_note:
@@ -1209,6 +1220,31 @@ class Rank(commands.Cog):
 
 
 STORED_FOOTER = "출처: 악귀봇 전적 저장소 (HenrikDev에서 받아 둔 기록) · 악귀 스코어는 자체 산출 지표예요"
+
+
+RR_TREND_GAMES = 10     # 📈 최근 RR 변화를 몇 판까지
+RR_TREND_MIN = 3        # 이보다 적게 쌓였으면 RR 줄은 빼요(최고 티어만)
+
+
+def rank_trend_text(peak, rr_hist: list) -> Optional[str]:
+    """📈 `/전적` '랭크 흐름' 칸. 보여줄 게 없으면 None.
+
+    `peak`는 v3 mmr의 `peak`(`{"tier": {"id","name"}, "rr", "season": {"short"}}`),
+    `rr_hist`는 `match_store.recent_rr` 결과(최신순, `change`)예요."""
+    lines = []
+    tier = (peak or {}).get("tier") if isinstance(peak, dict) else None
+    if isinstance(tier, dict) and tier.get("name") and (tier.get("id") or 0) > 2:   # 0~2 = 배치 전
+        name = parse_korean_tier(tier["name"]) or tier["name"]
+        season = ((peak.get("season") or {}).get("short") or "").upper()
+        lines.append(f"🏔️ 최고 티어 **{name}**" + (f" · {season}" if season else ""))
+    changes = [int(h["change"]) for h in (rr_hist or []) if isinstance(h, dict) and h.get("change") is not None]
+    if len(changes) >= RR_TREND_MIN:
+        def fmt(c: int) -> str:
+            return f"+{c}" if c > 0 else f"−{-c}" if c < 0 else "0"
+        total = sum(changes)
+        lines.append(f"{'📈' if total > 0 else '📉' if total < 0 else '➖'} 최근 {len(changes)}판 RR **{fmt(total)}**")
+        lines.append("-# " + " · ".join(fmt(c) for c in changes) + "  (최신 → 예전)")
+    return "\n".join(lines) or None
 
 
 def _with_note(note: Optional[str], text: str) -> str:

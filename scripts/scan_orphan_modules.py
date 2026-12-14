@@ -44,6 +44,7 @@ ALLOW = {
     # `on_response`가 불러요(`Rank.cog_load` → `henrik_api.add_response_sink`). 연결은
     # `scripts/test_match_store.py` [4]가 확인해요.
     "match_store.save_mmr",
+    "match_store.save_rr",       # 📈 같은 이유 — v1 mmr-history 응답이 오면 `on_response`가 불러요
 }
 
 

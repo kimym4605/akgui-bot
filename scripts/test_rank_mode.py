@@ -115,6 +115,7 @@ def install(rec, unrated_result=None):
     rank_cog.rank_timing_store.record = _mk_async(lambda **k: None)
     # 📦 저장된 기록은 없는 걸로 — 이 파일은 HenrikDev 경로만 봐요(저장소 경로는 test_match_store.py).
     rank_cog.match_store.load_for_report = _mk_async(lambda name, tag, limit: None)
+    rank_cog.match_store.recent_rr = _mk_async(lambda name, tag, limit=10: [])
     # 📊 1~7번은 **글 리포트**의 숫자를 봐요 → 그림 카드는 "못 그렸다"로 두고 예전 글 길을 타요.
     #    그림 길은 맨 아래 8번이 따로 봐요(2026-11-23).
     rank_cog.stat_art.report_card = CARD["fn"]

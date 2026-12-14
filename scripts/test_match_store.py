@@ -212,19 +212,22 @@ asyncio.run(test_sink())
 
 async def test_on_response_routes():
     calls = []
-    real_ingest, real_mmr = match_store.ingest, match_store.save_mmr
+    real_ingest, real_mmr, real_rr = match_store.ingest, match_store.save_mmr, match_store.save_rr
     match_store.ingest = _mk_async(lambda data: calls.append(("ingest", len(data))))
     match_store.save_mmr = _mk_async(lambda data: calls.append(("mmr", data["account"]["name"])))
+    match_store.save_rr = _mk_async(lambda name, tag, data: calls.append(("rr", name, len(data))))
     try:
         match_store.on_response("/valorant/v3/matches/kr/A/B", {"data": [{"metadata": {}}]})
         match_store.on_response("/valorant/v3/mmr/kr/pc/A/B", {"data": {"account": {"name": "A"}}})
         match_store.on_response("/valorant/v1/account/A/B", {"data": {"region": "kr"}})
+        match_store.on_response("/valorant/v1/mmr-history/kr/A/B", {"name": "A", "tag": "B", "data": [{}, {}]})
         match_store.on_response("/valorant/v3/matches/kr/A/B", {"data": []})
         match_store.on_response("/valorant/v3/matches/kr/A/B", {"errors": []})
         await asyncio.sleep(0.01)
-        check("경기 목록 → 경기 저장, mmr → 랭크 저장, 나머지는 무시", calls == [("ingest", 1), ("mmr", "A")], calls)
+        check("경기 목록 → 경기 저장, mmr → 랭크 저장, 📈 mmr-history → RR 저장, 나머지는 무시",
+              calls == [("ingest", 1), ("mmr", "A"), ("rr", "A", 2)], calls)
     finally:
-        match_store.ingest, match_store.save_mmr = real_ingest, real_mmr
+        match_store.ingest, match_store.save_mmr, match_store.save_rr = real_ingest, real_mmr, real_rr
 
 
 asyncio.run(test_on_response_routes())
@@ -281,6 +284,14 @@ if USE_DB:
         ttl = [ix for ix in match_store._detail.list_indexes() if ix.get("expireAfterSeconds")]
         check("상세는 TTL로 지워진다", ttl and ttl[0]["expireAfterSeconds"] == match_store.DETAIL_KEEP_DAYS * 86400,
               ttl)
+        hist = [{"match_id": f"m{i}", "mmr_change_to_last_game": c, "currenttierpatched": "Gold 1",
+                 "currenttier": 12, "ranking_in_tier": 40, "date_raw": T0 + i * 3600}
+                for i, c in enumerate([10, -20, 15])]
+        n1 = match_store._save_rr_sync("Tester", "KR1", hist + [{"match_id": "x"}])
+        n2 = match_store._save_rr_sync("tester", "kr1", hist)
+        check("📈 RR 기록 저장 — 같은 판은 한 줄 (대소문자 달라도)", (n1, n2) == (3, 0), (n1, n2))
+        rr = asyncio.run(match_store.recent_rr("TESTER", "KR1", 10))
+        check("📈 최신순으로 읽는다", [h["change"] for h in rr] == [15, -20, 10], rr)
         stats = match_store.stats_sync()
         check("점검 숫자", stats["matches"]["count"] == 17 and stats["detail"]["count"] == 17, stats)
     finally:
@@ -338,6 +349,7 @@ class FakeInter:
         self.followup = type("F", (), {"send": staticmethod(send)})()
 
 
+RR_HIST = [{"change": 18}, {"change": -17}, {"change": 20}]     # 📈 최신순
 DETAIL_CALLS = []      # 🎬 플레이 스타일이 저장된 상세를 읽으러 간 횟수
 
 
@@ -372,6 +384,7 @@ def install(rec, *, delay=0.0, fresh=None, raises=None, stored=True, stored_unra
     rank_cog.fetch_matches_by_mode = fake_matches
     rank_cog.henrik_api.detect_region = fake_detect
     rank_cog.match_store.load_for_report = fake_load
+    rank_cog.match_store.recent_rr = _mk_async(lambda name, tag, limit=10: RR_HIST)
     DETAIL_CALLS.clear()
     rank_cog.match_store.with_details = _mk_async(lambda ms: DETAIL_CALLS.append(len(ms)) or ms)
     rank_cog.get_account = lambda uid: (NAME, TAG)
@@ -424,6 +437,19 @@ check("리포트 하나", len(a.sent) == 1 and a.sent[0].kwargs.get("embed") is 
 check("새 기록 숫자(K/D 2.00)", "**2.00**" in embed_desc(a.sent[0].kwargs), embed_desc(a.sent[0].kwargs)[:200])
 check("저장소는 읽지도 않는다", a.stored_loads == 0, a.stored_loads)
 check("🎬 새 기록엔 킬 기록이 이미 있어 상세를 안 읽는다", DETAIL_CALLS == [], DETAIL_CALLS)
+_fields = {f.name: f.value for f in a.sent[0].kwargs["embed"].fields}
+check("📈 랭크 흐름: 최근 3판 RR 합 +21", "최근 3판 RR **+21**" in (_fields.get("📈 랭크 흐름") or ""), _fields)
+
+
+print(" 📈 랭크 흐름 글")
+_pk = {"tier": {"id": 21, "name": "Ascendant 1"}, "rr": 0, "season": {"short": "e11a6"}}
+t = rank_cog.rank_trend_text(_pk, [{"change": c} for c in (18, -17, 0, -19)])
+print("     " + t.replace("\n", "\n     "))
+check("최고 티어 한국어 + 시즌", t.startswith("🏔️ 최고 티어 **초월자 1** · E11A6"), t)
+check("합계 −18, 하나하나는 최신→예전", "최근 4판 RR **−18**" in t and "+18 · −17 · 0 · −19" in t, t)
+check("2판뿐이면 RR 줄은 빼고 최고 티어만", rank_cog.rank_trend_text(_pk, [{"change": 3}] * 2).count("\n") == 0)
+check("배치 전(티어 0)·아무것도 없으면 None", rank_cog.rank_trend_text({"tier": {"id": 0, "name": "Unrated"}}, []) is None
+      and rank_cog.rank_trend_text(None, None) is None)
 check("출처는 HenrikDev", "HenrikDev API" in footer(a.sent[0].kwargs), footer(a.sent[0].kwargs))
 check("역할·표본·악귀력·AI 평 한 번씩", (len(a.tier), len(a.sample), len(a.weekly), len(a.position), len(a.coach))
       == (1, 1, 1, 1, 1), (a.tier, a.sample, a.weekly, a.position, a.coach))

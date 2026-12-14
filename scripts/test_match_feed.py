@@ -294,7 +294,11 @@ from cogs import mission as mission_cog  # noqa: E402
 _posted: list[str] = []
 
 
-async def _fake_post(bot, user_id, riot_id, matches, stats_of):
+_rr_lookups: list = []
+
+
+async def _fake_post(bot, user_id, riot_id, matches, stats_of, rr_lookup=None):
+    _rr_lookups.append(rr_lookup)
     _posted.append(riot_id)
     _got_matches.clear()
     _got_matches.extend(matches)
@@ -402,6 +406,63 @@ check("⭐ 어제 23:40 경기가 알림까지 도달한다",
 asyncio.run(_one(["val_win"], match=_late))
 check("🚨 그래도 미션은 어제 경기로 안 깨진다", _completed == [],
       f"완료 {_completed} — 일일 미션이 어제 전적으로 깨졌어요")
+
+check("📈 미션이 RR 조회 함수를 넘긴다", _rr_lookups and callable(_rr_lookups[-1]))
+
+
+# ==================================================================
+# ⒧ 📈 RR 변화 (2026-12-14)
+# ------------------------------------------------------------------
+print("\n⒧ 📈 경쟁전 알림에 RR 변화")
+
+
+async def rr_case(matches, lookup):
+    st = FakeStore()
+    st.db[str(USER)] = ["baseline"]
+    match_feed.match_feed_store = st              # type: ignore[assignment]
+    ch = FakeChannel()
+    n = await match_feed.post_new_matches(FakeBot(ch), USER, RIOT, matches, stats_of, rr_lookup=lookup)
+    return n, [(e.description or "") for e in ch.sent]
+
+
+async def _enabled(_uid, _key):
+    return True
+
+
+match_feed.notify_prefs = types.SimpleNamespace(is_enabled=_enabled)  # type: ignore
+match_feed.get_allowed_channel_id = lambda *a, **k: 999  # type: ignore
+calls = []
+
+
+async def lookup():
+    calls.append(1)
+    return {"c1": {"match_id": "c1", "mmr_change_to_last_game": 18, "currenttierpatched": "Platinum 1",
+                   "ranking_in_tier": 35},
+            "c2": {"match_id": "c2", "mmr_change_to_last_game": -21, "currenttierpatched": "Gold 3",
+                   "ranking_in_tier": 79}}
+
+
+n, descs = asyncio.run(rr_case([make_match("c1"), make_match("c2", won=False), make_match("c3")], lookup))
+check("경쟁전 3판 → 랭크 기록은 한 번만 받는다", calls == [1] and n == 3, str((calls, n)))
+check("+18 RR · 플래티넘 1 (35 RR)", any("📈 **+18 RR** · 플래티넘 1 (35 RR)" in d for d in descs), str(descs))
+check("−21 RR · 골드 3", any("📉 **−21 RR** · 골드 3 (79 RR)" in d for d in descs), str(descs))
+check("랭크 기록에 아직 없는 판은 RR 줄만 빠지고 올라간다", not any("RR**" in d for d in descs[2:]), str(descs[2:]))
+
+calls.clear()
+n, descs = asyncio.run(rr_case([make_match("u1", mode="Unrated")], lookup))
+check("🚨 경쟁전이 없으면 랭크 기록을 안 받는다 (호출 0)", calls == [] and n == 1, str((calls, n)))
+
+
+async def broken():
+    raise TimeoutError("henrik slow")
+
+n, descs = asyncio.run(rr_case([make_match("c1")], broken))
+check("🚨 랭크 기록을 못 받아도 알림은 나간다", n == 1 and not any("RR**" in d for d in descs), str((n, descs)))
+n, descs = asyncio.run(rr_case([make_match("c1")], None))
+check("조회 함수를 안 주면 예전 그대로", n == 1)
+check("0 RR(무승부)", match_feed.rr_text({"mmr_change_to_last_game": 0, "currenttierpatched": "Radiant",
+                                         "ranking_in_tier": 512}) == "➖ **0 RR** · 레디언트 (512 RR)")
+check("빈 줄은 None", match_feed.rr_text(None) is None and match_feed.rr_text({}) is None)
 
 print()
 if failures:

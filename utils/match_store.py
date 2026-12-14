@@ -24,6 +24,7 @@
 | `val_matches` | 경기 1개 | `summary`: 메타·선수 10명 합계·팀 승패 (v3 모양 그대로, 약 10KB) | 계속 |
 | `val_match_detail` | 경기 1개 | 라운드·킬 기록을 zlib로 압축(약 15KB) | `DETAIL_KEEP_DAYS`일 (TTL) |
 | `val_mmr` | 라이엇 계정 1개 | 마지막으로 받은 티어·RR·최고 티어 | 덮어씀 |
+| `val_rr` | 경쟁전 1판 × 계정 | 그 판 RR 변화·판 뒤 티어 (v1 mmr-history, 📈 2026-12-14) | 덮어씀 |
 
 - 🚨 `summary`는 **v3 응답과 같은 모양**이에요(`metadata`·`players.all_players`·`teams`).
   그래서 `cogs.rank._extract_player_match_stats`·`aggregate_match_stats`가 **고치지 않고**
@@ -59,6 +60,7 @@ log = logging.getLogger(__name__)
 _matches = _db["val_matches"]
 _detail = _db["val_match_detail"]
 _mmr = _db["val_mmr"]
+_rr = _db["val_rr"]          # 📈 경기마다 RR 변화 (v1 mmr-history, 2026-12-14)
 
 # 라운드·킬 상세 보관 기간. 경기 요약(`val_matches`)은 계속 둬요.
 # 하루 30경기 × 15KB × 120일 ≈ 54MB. Atlas 용량을 보고 늘리거나 줄여요.
@@ -69,6 +71,7 @@ DETAIL_FORMAT = 1
 # `/전적`이 쓰는 v3 응답 경로. henrik_api가 넘겨주는 path는 쿼리스트링이 없어요.
 MATCHES_PREFIX = "/valorant/v3/matches/"
 MMR_PREFIX = "/valorant/v3/mmr/"
+RR_PREFIX = "/valorant/v1/mmr-history/"
 
 # 선수 칸에서 빼는 것 — 그림 주소·OS 버전 같은, 앞으로도 쓸 일 없는 것들이에요.
 _DROP_PLAYER_KEYS = frozenset({"assets", "platform", "session_playtime", "player_card", "player_title"})
@@ -92,6 +95,7 @@ def _ensure_indexes():
     _matches.create_index("puuids")
     _matches.create_index("at")
     _detail.create_index("at", expireAfterSeconds=DETAIL_KEEP_DAYS * 86400)
+    _rr.create_index([("riot", 1), ("at", -1)])
     _index_ready = True
 
 
@@ -261,6 +265,39 @@ async def ingest(matches: list) -> int:
     return added
 
 
+def _save_rr_sync(name: str, tag: str, entries: list) -> int:
+    """v1 mmr-history의 `data`(경쟁전 최근 20판, 판마다 RR 변화)를 `val_rr`에 덮어써요.
+
+    `_id` = `경기ID|이름#태그` — 같은 판을 또 받아도 한 줄이에요. 돌려주는 건 처음 본 판 수."""
+    from pymongo import UpdateOne
+    _ensure_indexes()
+    key = riot_key(name, tag)
+    ops = []
+    for e in entries or []:
+        if not isinstance(e, dict) or not e.get("match_id") or e.get("mmr_change_to_last_game") is None:
+            continue
+        raw = e.get("date_raw")
+        at = datetime.fromtimestamp(float(raw), tz=timezone.utc) if raw else datetime.now(timezone.utc)
+        ops.append(UpdateOne({"_id": f"{e['match_id']}|{key}"}, {"$set": {
+            "riot": key, "match_id": e["match_id"], "change": int(e["mmr_change_to_last_game"]),
+            "tier": e.get("currenttier"), "tier_name": e.get("currenttierpatched"),
+            "rr": e.get("ranking_in_tier"), "map": (e.get("map") or {}).get("name"), "at": at,
+        }}, upsert=True))
+    if not ops:
+        return 0
+    return _rr.bulk_write(ops, ordered=False).upserted_count
+
+
+async def save_rr(name: str, tag: str, entries: list) -> None:
+    try:
+        added = await asyncio.to_thread(_save_rr_sync, name, tag, entries)
+    except Exception:  # noqa: BLE001
+        log.warning("📦 RR 기록 저장 실패", exc_info=True)
+        return
+    if added:
+        log.info("📦 RR 기록 %d판을 저장했어요 (%s#%s)", added, name, tag)
+
+
 async def save_mmr(data: dict) -> None:
     try:
         await asyncio.to_thread(_save_mmr_sync, data)
@@ -280,6 +317,8 @@ def on_response(path: str, payload) -> None:
         coro = ingest(data)
     elif path.startswith(MMR_PREFIX) and isinstance(data, dict):
         coro = save_mmr(data)
+    elif path.startswith(RR_PREFIX) and isinstance(data, list) and payload.get("name") and payload.get("tag"):
+        coro = save_rr(payload["name"], payload["tag"], data)
     else:
         return
     try:
@@ -364,10 +403,24 @@ async def with_details(matches: list) -> list:
         return list(matches)
 
 
+def _recent_rr_sync(name: str, tag: str, limit: int) -> list:
+    _ensure_indexes()
+    return list(_rr.find({"riot": riot_key(name, tag)}, {"_id": 0}).sort("at", -1).limit(limit))
+
+
+async def recent_rr(name: str, tag: str, limit: int = 10) -> list:
+    """저장해 둔 경쟁전 RR 변화, 최신순. 실패하면 빈 목록(`/전적`은 그 칸만 빼요)."""
+    try:
+        return await asyncio.to_thread(_recent_rr_sync, name, tag, limit)
+    except Exception:  # noqa: BLE001
+        log.warning("📦 RR 기록 읽기 실패 (%s#%s)", name, tag, exc_info=True)
+        return []
+
+
 def stats_sync() -> dict:
     """점검용 숫자(`scripts/report_match_store.py`)."""
     out = {}
-    for name, col in (("matches", _matches), ("detail", _detail), ("mmr", _mmr)):
+    for name, col in (("matches", _matches), ("detail", _detail), ("mmr", _mmr), ("rr", _rr)):
         try:
             s = _db.command("collStats", col.name)
             out[name] = {"count": s.get("count", 0), "size": s.get("size", 0),

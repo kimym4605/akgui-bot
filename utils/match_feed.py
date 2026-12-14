@@ -51,6 +51,7 @@ import discord
 
 from utils import match_feed_store, match_highlights, notify_prefs, stat_art, valorant_maps
 from utils.channel_check import get_allowed_channel_id
+from utils.tier_roles import parse_korean_tier
 
 log = logging.getLogger(__name__)
 
@@ -188,6 +189,27 @@ def build_embed(
     return embed
 
 
+def rr_text(entry: dict | None) -> str | None:
+    """📈 v1 mmr-history 한 줄 → `📈 **+18 RR** · 플래티넘 1 (35 RR)`. 없으면 None."""
+    if not isinstance(entry, dict) or entry.get("mmr_change_to_last_game") is None:
+        return None
+    change = int(entry["mmr_change_to_last_game"])
+    icon = "📈" if change > 0 else "📉" if change < 0 else "➖"
+    sign = f"+{change}" if change > 0 else f"−{-change}" if change < 0 else "0"
+    line = f"{icon} **{sign} RR**"
+    name = entry.get("currenttierpatched")
+    if name:
+        line += f" · {parse_korean_tier(name) or name}"
+        if entry.get("ranking_in_tier") is not None:
+            line += f" ({entry['ranking_in_tier']} RR)"
+    return line
+
+
+def _is_competitive(match: dict) -> bool:
+    meta = match.get("metadata") or {}
+    return str(meta.get("mode_id") or meta.get("mode") or "").lower() == "competitive"
+
+
 def _recent_enough(match: dict) -> bool:
     """`FEED_MAX_AGE_HOURS` 안에 시작한 경기인가. 왜 필요한지는 그 상수 주석에 있어요.
 
@@ -201,7 +223,7 @@ def _recent_enough(match: dict) -> bool:
 
 
 async def post_new_matches(
-    bot, user_id: int, riot_id: str, matches: list[dict], stats_of
+    bot, user_id: int, riot_id: str, matches: list[dict], stats_of, rr_lookup=None
 ) -> int:
     """아직 안 올린 경기를 올려요. 올린 개수를 돌려줘요.
 
@@ -260,6 +282,16 @@ async def post_new_matches(
             return 0
     display = member.display_name if member else riot_id.split("#")[0]
 
+    # 📈 RR 변화(2026-12-14): 경기 응답엔 RR이 없어서 **올릴 경쟁전이 있을 때만** 랭크 기록을
+    #    한 번 받아요(`rr_lookup()` → {경기ID: v1 mmr-history 한 줄}). 사람당 30분에 최대 1회.
+    #    HenrikDev가 랭크 기록을 늦게 갱신해 그 판이 아직 없으면 RR 줄만 빠져요.
+    rr_by_match: dict = {}
+    if rr_lookup is not None and any(_is_competitive(m) for m in fresh):
+        try:
+            rr_by_match = await rr_lookup() or {}
+        except Exception:                                # noqa: BLE001
+            log.warning("🔔 RR 기록을 못 받았어요 (%s) — RR 없이 올려요", riot_id, exc_info=True)
+
     posted = []
     for match in fresh:
         stat = stats_of(match)
@@ -277,6 +309,8 @@ async def post_new_matches(
         # 🎬 하이라이트(2026-12-14): 에이스·멀티킬·1대N 클러치·첫킬. 같은 응답에 든 킬 기록으로
         #    계산만 해요(호출 0회). 못 만들면 None이라 카드는 그대로 나가요(`utils/match_highlights.py`).
         highlight = match_highlights.text_for(match, riot_id)
+        rr_line = rr_text(rr_by_match.get((match.get("metadata") or {}).get("matchid"))) if _is_competitive(match) else None
+        highlight = "\n".join(x for x in (rr_line, highlight) if x) or None
         if png is not None:
             embed.description = highlight
             embed.clear_fields()
