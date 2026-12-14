@@ -13,7 +13,7 @@ import aiohttp
 
 from utils import (
     agwi_weekly_store, duo_stats, henrik_api, match_highlights, match_store, rank_timing_store, riot_account_store, stat_art, valorant_coach,
-    weapon_titles,
+    map_stats, weapon_titles,
 )
 from utils.channel_check import restrict_to_channel
 from utils.rank_stats_store import get_kd_percentile, get_sample_size, record_stats
@@ -930,6 +930,16 @@ class Rank(commands.Cog):
             trend = rank_trend_text(mmr_data.get("peak"), rr_hist)
             if trend:
                 embed.add_field(name="📈 랭크 흐름", value=trend, inline=False)
+
+        # 🗺️ 맵·공수(2026-12-14): 저장된 최근 30일 같은 모드 경기로 강한/약한 맵·공격/수비 라운드 승률
+        #    (`utils/map_stats.py`). 호출 0회. 실패하면 이 칸만 빠져요.
+        try:
+            map_side = await map_stats.field_text(닉네임, 태그, unrated_only=unrated_only)
+        except Exception:  # noqa: BLE001
+            log.warning("🗺️ 맵·공수 칸 실패 (%s#%s)", 닉네임, 태그, exc_info=True)
+            map_side = None
+        if map_side:
+            embed.add_field(name="🗺️ 맵·공수", value=map_side, inline=False)
 
         # 🤝 함께한 사람(2026-12-14): 같은 파티로 큐를 돌린 **서버 등록자** 상위 3명(`utils/duo_stats.py`).
         #    저장된 경기만 읽어요(호출 0회). 실패하면 이 칸만 빠져요.
