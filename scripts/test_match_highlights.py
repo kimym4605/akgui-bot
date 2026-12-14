@@ -175,6 +175,44 @@ desc = (sent[0]["embed"].description or "") if sent else ""
 check("글 카드: 맵·모드 줄 밑에 붙는다", n == 1 and desc.startswith("**") and "🔥 **에이스**" in desc, desc)
 
 
+print("\n[8] 🎬 플레이 스타일 (/전적, 여러 판 합산)")
+
+
+def armed(m, weapons):
+    """**내 킬**마다 무기 이름을 붙여요(순서대로, 모자라면 마지막 것). 남의 킬은 밴달."""
+    mine = [k for k in m["kills"] if k["killer_puuid"] == "me"]
+    for k in m["kills"]:
+        k["damage_weapon_name"] = "Vandal"
+    for i, k in enumerate(mine):
+        k["damage_weapon_name"] = weapons[min(i, len(weapons) - 1)]
+    return m
+
+
+# 판 하나 = 20라운드(라운드마다 첫 킬은 내가). 에이스 라운드 1 + 1대4 클러치 라운드 1 + 나머지는 첫킬만.
+def game(weapons):
+    rk = [ace, clutch3] + [[(100, "me", "b1")] for _ in range(18)]
+    return armed(match(rk, ["Red"] * 20), weapons)
+
+
+g1 = game(["Vandal"] * 9 + [None] * 2 + ["Sheriff"] * 14)       # 킬 25 = 에이스 5 + 클러치 라운드 4 + 첫킬 16...
+s = mh.style_summary([g1, game(["Phantom"]), {"metadata": {"mode_id": "deathmatch"}}], "me", "KR1")
+check("라운드제 판만 센다 (데스매치 빠짐)", s and s["games"] == 2 and s["rounds"] == 40, s and (s["games"], s["rounds"]))
+my_kills = sum(1 for k in g1["kills"] if k["killer_puuid"] == "me")
+check("무기별 킬 합 = 내가 적을 잡은 킬 수", s["kills"] == 2 * my_kills, (s["kills"], my_kills))
+check("이름 없는 킬은 '스킬'", dict(s["weapons"]).get("스킬") == 2, s["weapons"])
+check("무기 이름은 한국어(밴달·셰리프·팬텀)", {"밴달", "셰리프", "팬텀"} <= set(dict(s["weapons"])), s["weapons"])
+check("클러치·에이스 합산", s["clutches"] == [4, 4] and s["aces"] == 2, (s["clutches"], s["aces"]))
+txt = mh.style_text(s)
+print("     " + txt.replace("\n", "\n     "))
+check("첫 교전 승률 줄", txt.startswith("⚡ 첫 교전 승률 **"), txt)
+check("주력 무기 줄은 스킬을 빼고 두 개까지", "🔫 주력 무기 **" in txt and "스킬" not in txt, txt)
+check("몇 판·몇 라운드 기준인지", "최근 2경기 · 40라운드 기준" in txt, txt)
+check("🚨 라운드가 적으면(30 미만) 안 보여준다", mh.style_text(mh.style_summary([g1], "me", "KR1")) is None)
+check("계산할 판이 없으면 None", mh.style_summary([], "me", "KR1") is None)
+check("이상한 판이 섞여도 터지지 않는다",
+      mh.style_summary([None, {}, g1, {"metadata": {"mode_id": "competitive"}, "kills": [None]}], "me", "KR1")["games"] == 1)
+
+
 print("\n" + "=" * 50)
 if failures:
     print(f"❌ 실패 {len(failures)}건")

@@ -334,6 +334,36 @@ def load_detail_sync(match_id: str) -> dict | None:
     return json.loads(zlib.decompress(bytes(doc["z"])).decode("utf-8"))
 
 
+def _with_details_sync(matches: list) -> list:
+    need = [mid for m in matches if isinstance(m, dict) and not m.get("kills")
+            for mid in [_match_id(m)] if mid]
+    found: dict = {}
+    if need:
+        for doc in _detail.find({"_id": {"$in": need}}):
+            try:
+                found[doc["_id"]] = json.loads(zlib.decompress(bytes(doc["z"])).decode("utf-8"))
+            except Exception:  # noqa: BLE001 — 하나 깨져도 나머지는 써요
+                log.warning("📦 경기 상세 풀기 실패 (%s)", doc.get("_id"))
+    out = []
+    for m in matches:
+        d = found.get(_match_id(m)) if isinstance(m, dict) and not m.get("kills") else None
+        out.append({**m, "rounds": d.get("rounds") or [], "kills": d.get("kills") or []} if d else m)
+    return out
+
+
+async def with_details(matches: list) -> list:
+    """요약만 있는 경기(저장된 기록)에 라운드·킬 기록을 붙여 돌려줘요. 원본은 안 바꿔요.
+
+    이미 `kills`가 있는 경기(HenrikDev에서 방금 받은 것)는 그대로 둬요. 상세가 없거나(120일 지남)
+    읽기에 실패하면 그 경기는 요약만 남아요 — 부르는 쪽(🎬 플레이 스타일)은 그런 경기를 건너뛰어요.
+    여러 경기를 `$in` 한 번으로 읽어요."""
+    try:
+        return await asyncio.to_thread(_with_details_sync, list(matches))
+    except Exception:  # noqa: BLE001
+        log.warning("📦 경기 상세 읽기 실패", exc_info=True)
+        return list(matches)
+
+
 def stats_sync() -> dict:
     """점검용 숫자(`scripts/report_match_store.py`)."""
     out = {}

@@ -272,6 +272,10 @@ if USE_DB:
               mmr)
         check("시즌 기록 같은 큰 칸은 안 저장", mmr and "seasonal" not in mmr)
 
+        det = asyncio.run(match_store.with_details(comp[:3] + [{"metadata": {"matchid": "없는판"}}]))
+        check("🎬 요약에 상세(킬·라운드)를 붙인다 — 원본 요약은 그대로",
+              all(m.get("kills") for m in det[:3]) and "kills" not in comp[0] and "kills" not in det[3],
+              [bool(m.get("kills")) for m in det])
         d = match_store.load_detail_sync("c3")
         check("상세 압축 → 풀기 왕복", d and d["kills"][0]["damage_weapon_name"] == "Vandal")
         ttl = [ix for ix in match_store._detail.list_indexes() if ix.get("expireAfterSeconds")]
@@ -334,6 +338,9 @@ class FakeInter:
         self.followup = type("F", (), {"send": staticmethod(send)})()
 
 
+DETAIL_CALLS = []      # 🎬 플레이 스타일이 저장된 상세를 읽으러 간 횟수
+
+
 def install(rec, *, delay=0.0, fresh=None, raises=None, stored=True, stored_unrated=None):
     """delay초 뒤에 fresh(=mmr 응답 튜플, 경쟁전 튜플)를 주거나 raises를 던지는 가짜 HenrikDev."""
     fresh = fresh or (MMR_OK, (200, {"data": COMP}))
@@ -365,6 +372,8 @@ def install(rec, *, delay=0.0, fresh=None, raises=None, stored=True, stored_unra
     rank_cog.fetch_matches_by_mode = fake_matches
     rank_cog.henrik_api.detect_region = fake_detect
     rank_cog.match_store.load_for_report = fake_load
+    DETAIL_CALLS.clear()
+    rank_cog.match_store.with_details = _mk_async(lambda ms: DETAIL_CALLS.append(len(ms)) or ms)
     rank_cog.get_account = lambda uid: (NAME, TAG)
     rank_cog.is_matching_account = lambda uid, name, tag: True
     rank_cog.riot_account_store.get_region = lambda uid: "kr"
@@ -414,6 +423,7 @@ a = run(delay=0.0)
 check("리포트 하나", len(a.sent) == 1 and a.sent[0].kwargs.get("embed") is not None, len(a.sent))
 check("새 기록 숫자(K/D 2.00)", "**2.00**" in embed_desc(a.sent[0].kwargs), embed_desc(a.sent[0].kwargs)[:200])
 check("저장소는 읽지도 않는다", a.stored_loads == 0, a.stored_loads)
+check("🎬 새 기록엔 킬 기록이 이미 있어 상세를 안 읽는다", DETAIL_CALLS == [], DETAIL_CALLS)
 check("출처는 HenrikDev", "HenrikDev API" in footer(a.sent[0].kwargs), footer(a.sent[0].kwargs))
 check("역할·표본·악귀력·AI 평 한 번씩", (len(a.tier), len(a.sample), len(a.weekly), len(a.position), len(a.coach))
       == (1, 1, 1, 1, 1), (a.tier, a.sample, a.weekly, a.position, a.coach))
@@ -432,6 +442,7 @@ check("저장 기록의 티어(Silver 3)", "Silver 3" in embed_desc(first.kwargs
 check("출처가 저장소", "저장소" in footer(first.kwargs), footer(first.kwargs))
 check("wait=True로 보내서 메시지를 받아 둔다", first.kwargs.get("wait") is True)
 check("새 기록으로 한 번 바꾼다", len(first.edits) == 1, len(first.edits))
+check("🎬 저장 기록일 때만 상세를 한 번 읽는다", DETAIL_CALLS == [10], DETAIL_CALLS)
 if first.edits:
     ed = first.edits[0]
     check("바꾼 건 새 기록(K/D 2.00)·안내 없음", "**2.00**" in embed_desc(ed) and "저장된 기록" not in embed_desc(ed),

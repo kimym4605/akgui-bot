@@ -12,7 +12,7 @@ from discord.ext import commands
 import aiohttp
 
 from utils import (
-    agwi_weekly_store, henrik_api, match_store, rank_timing_store, riot_account_store, stat_art, valorant_coach,
+    agwi_weekly_store, henrik_api, match_highlights, match_store, rank_timing_store, riot_account_store, stat_art, valorant_coach,
 )
 from utils.channel_check import restrict_to_channel
 from utils.rank_stats_store import get_kd_percentile, get_sample_size, record_stats
@@ -751,12 +751,14 @@ class Rank(commands.Cog):
                 normal_matches[:match_count], 닉네임, 태그, tier_id=tier_id, rr=rr
             )
             comp_count, used_fallback, effective_target = 0, False, match_count
+            used_matches = normal_matches[:match_count]
         else:
             comp_stats = aggregate_match_stats(comp_matches, 닉네임, 태그, tier_id=tier_id, rr=rr)
             comp_count = comp_stats["matches_counted"] if comp_stats else 0
 
             stats = comp_stats
             used_fallback = False
+            used_matches = comp_matches
 
             # 경쟁전 자체가 적은 "저활동 계정"이면, 목표치를 낮춰서(최소 LOW_ACTIVITY_TARGET) 일반전 반영량을 줄여요.
             effective_target = match_count
@@ -771,6 +773,7 @@ class Rank(commands.Cog):
                 if combined_stats is not None and combined_stats["matches_counted"] > comp_count:
                     stats = combined_stats
                     used_fallback = True
+                    used_matches = combined_matches
 
         if stats is None:
             embed = discord.Embed(
@@ -879,6 +882,19 @@ class Rank(commands.Cog):
             coach_note = await valorant_coach.coach(stats, tier_name)
             if coach_note:
                 embed.add_field(name="🎯 한 줄 평", value=coach_note, inline=False)
+
+        # 🎬 플레이 스타일(2026-12-14): 위 집계에 쓴 **같은 경기들**의 킬·라운드 기록으로 첫 교전 승률·
+        #    클러치·멀티킬·주력 무기를 보여줘요. HenrikDev에서 방금 받은 경기엔 킬 기록이 들어 있고,
+        #    저장된 기록(요약만)은 `with_details`가 압축해 둔 상세를 붙여요. 호출 0회.
+        #    무엇이 실패하든 이 칸만 빠지고 리포트는 그대로 나가요.
+        try:
+            detailed = used_matches if fresh else await match_store.with_details(used_matches)
+            style = match_highlights.style_text(match_highlights.style_summary(detailed, 닉네임, 태그))
+        except Exception:  # noqa: BLE001
+            log.warning("🎬 플레이 스타일 계산 실패 (%s#%s)", 닉네임, 태그, exc_info=True)
+            style = None
+        if style:
+            embed.add_field(name="🎬 플레이 스타일", value=style, inline=False)
         if role_sync_note:
             embed.add_field(name="티어 역할", value=role_sync_note, inline=False)
         if position_sync_note:
