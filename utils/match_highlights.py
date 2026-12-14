@@ -210,7 +210,7 @@ WEAPON_KO = {
     "Vandal": "밴달", "Phantom": "팬텀", "Operator": "오퍼레이터", "Sheriff": "셰리프", "Ghost": "고스트",
     "Classic": "클래식", "Shorty": "쇼티", "Frenzy": "프렌지", "Spectre": "스펙터", "Stinger": "스팅어",
     "Bucky": "버키", "Judge": "저지", "Bulldog": "불독", "Guardian": "가디언", "Marshal": "마샬",
-    "Outlaw": "아웃로", "Bandit": "밴딧", "Ares": "아레스", "Odin": "오딘", "Melee": "칼", "Knife": "칼",
+    "Outlaw": "아웃로", "Bandit": "밴딧", "Ares": "아레스", "Odin": "오딘", "Warden": "워든", "Melee": "칼", "Knife": "칼",
 }
 ABILITY = "스킬"          # 킬 기록에 무기 이름이 없으면 스킬(궁극기 포함)로 잡은 킬이에요
 MIN_STYLE_ROUNDS = 30     # 라운드가 이보다 적으면 비율이 너무 출렁여서 안 보여줘요

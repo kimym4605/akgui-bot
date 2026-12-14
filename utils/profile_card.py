@@ -553,12 +553,23 @@ def _render(data: dict, avatar_bytes: bytes | None) -> bytes:
     # ── 발로란트 전적 칸 ─────────────────────────────────────
     vy0, vy1 = 214, 404
     _rounded_panel(draw, (col_l, vy0, col_r, vy1), fill=panel, outline=panel_edge)
-    draw.text((col_l + 18, vy0 + 14), "발로란트 전적", font=_font("regular", 19), fill=TEXT_SUB)
+    lfont = _font("regular", 19)
+    draw.text((col_l + 18, vy0 + 14), "발로란트 전적", font=lfont, fill=TEXT_SUB)
+    # 🔫 무기 칭호 배지(2026-12-14) — 제목 옆 작은 알약. 이모지는 나눔고딕이 못 그려서 글자만.
+    head_max = 300
+    weapon_title = data.get("weapon_title")
+    if weapon_title:
+        bfont = _font("bold", 16)
+        bx0 = col_l + 18 + int(draw.textlength("발로란트 전적", font=lfont)) + 10
+        bw = int(draw.textlength(weapon_title, font=bfont)) + 20
+        draw.rounded_rectangle((bx0, vy0 + 12, bx0 + bw, vy0 + 38), radius=13, fill=accent)
+        draw.text((bx0 + bw // 2, vy0 + 25), weapon_title, font=bfont, fill=(16, 20, 30), anchor="mm")
+        head_max = max(80, col_r - 18 - (bx0 + bw + 12))
     head = [f"최근 {valorant['matches']}경기" if valorant.get("matches") else "", data.get("riot_id") or ""]
     head_text = " · ".join(p for p in head if p)
     if head_text:
         hfont = _font("regular", 16)
-        head_text = _fit_text(draw, head_text, hfont, 300)
+        head_text = _fit_text(draw, head_text, hfont, head_max)
         draw.text((col_r - 18, vy0 + 17), head_text, font=hfont, fill=sub_color, anchor="ra")
 
     if not valorant:

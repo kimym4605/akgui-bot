@@ -15,6 +15,7 @@
   먼저 들어가서 이긴 사람"이라 그게 맞아요. 대신 첫 교전 승률을 옆에 적어요.
 - 🧊 클러치왕 = 1대2 이상 클러치 **횟수**(같으면 가장 큰 N).
 - 🔥 에이스 = 에이스 횟수. 아무도 없으면 💥 4킬로 대신해요.
+- 🔫 무기왕 = 무기 묶음(`weapon_titles.GROUPS`)마다 그 주 킬 1등, `WEAPON_KING_MIN`킬 이상. (2026-12-14 추가)
 - 💣 스파이크 장인 = 설치+해체 **횟수**(같으면 해체가 많은 쪽 — 해체가 더 어려워요). (2026-12-14 추가)
 - 상세가 없는 경기(120일 지남·저장 실패)는 건너뛰어요.
 - 🚨 메모리: 한 주 경기 상세를 한꺼번에 풀지 않고 `BATCH`개씩 풀고 버려요(봇 RAM 512MB).
@@ -23,19 +24,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 
-from utils import duo_stats, match_highlights, match_store
+from utils import duo_stats, match_highlights, match_store, weapon_titles
 
 log = logging.getLogger(__name__)
 
 BATCH = 20
 TOP = 3
+WEAPON_KING_MIN = 5      # 🔫 무기왕은 그 주 그 무기로 이만큼은 잡아야 해요
 
 
 def _empty() -> dict:
     return {"games": 0, "rounds": 0, "first_kills": 0, "first_deaths": 0, "aces": 0, "quads": 0, "clutches": [],
-            "plants": 0, "defuses": 0}
+            "plants": 0, "defuses": 0, "weapons": Counter()}
 
 
 def tally_match(match: dict, keys: set[str], totals: dict) -> None:
@@ -58,6 +60,11 @@ def tally_match(match: dict, keys: set[str], totals: dict) -> None:
         for k in ("rounds", "first_kills", "first_deaths", "aces", "quads", "plants", "defuses"):
             t[k] += h.get(k, 0)
         t["clutches"] += h["clutches"]
+        try:
+            wk = match_highlights._weapon_kills(match, p.get("name") or "", p.get("tag") or "")
+            t.setdefault("weapons", Counter()).update(weapon_titles.group_counts(wk))
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _collect_sync(keys: set[str], start, end) -> dict:
@@ -95,7 +102,15 @@ def rank(totals: dict, top: int = TOP) -> dict:
     ac = sorted((r for r in rows if r[1][ace_key] > 0), key=lambda r: r[1][ace_key], reverse=True)[:top]
     sp = sorted((r for r in rows if r[1].get("plants", 0) + r[1].get("defuses", 0) > 0),
                 key=lambda r: (r[1]["plants"] + r[1]["defuses"], r[1]["defuses"]), reverse=True)[:top]
-    return {"first_kills": fk, "clutches": cl, "aces": ac, "aces_key": ace_key, "aces_label": label, "spike": sp}
+    # 🔫 무기왕: 묶음마다 그 주 킬 1등(`WEAPON_KING_MIN`킬 이상). 한 사람이 여러 묶음을 가져가도 돼요.
+    wk = []
+    for gkey in weapon_titles.GROUP_BY_KEY:
+        best = max(rows, key=lambda r: (r[1].get("weapons") or {}).get(gkey, 0), default=None)
+        n = (best[1].get("weapons") or {}).get(gkey, 0) if best else 0
+        if n >= WEAPON_KING_MIN:
+            wk.append((gkey, best[0], n))
+    return {"first_kills": fk, "clutches": cl, "aces": ac, "aces_key": ace_key, "aces_label": label, "spike": sp,
+            "weapons": wk}
 
 
 async def weekly(week: str, accounts: dict[str, int]) -> dict | None:
@@ -109,10 +124,11 @@ async def weekly(week: str, accounts: dict[str, int]) -> dict | None:
         log.warning("🏆 주간 기록 계산 실패 (%s)", week, exc_info=True)
         return None
     r = rank(totals)
-    if not (r["first_kills"] or r["clutches"] or r["aces"] or r["spike"]):
+    if not (r["first_kills"] or r["clutches"] or r["aces"] or r["spike"] or r.get("weapons")):
         return None
     for cat in CATEGORIES:
         r[cat] = [(accounts[k], t) for k, t in r[cat] if k in accounts]
+    r["weapons"] = [(g, accounts[k], n) for g, k, n in r.get("weapons") or [] if k in accounts]
     r["players"] = sum(1 for t in totals.values() if t["games"])
     return r
 
@@ -142,4 +158,15 @@ def field_lines(r: dict) -> list[tuple[str, str]]:
     if r.get("spike"):
         out.append(("💣 스파이크 장인", lines(
             r["spike"], lambda t: f"**{t['plants'] + t['defuses']}회** (설치 {t['plants']} · 해체 {t['defuses']})")))
+    if r.get("weapons"):
+        out.append(("🔫 무기왕", "\n".join(
+            f"{weapon_titles.GROUP_BY_KEY[g][2]} {WEAPON_SHORT.get(g, g)} · <@{uid}> **{n}킬**"
+            for g, uid, n in r["weapons"])))
     return out
+
+
+# 무기왕 줄에 쓰는 짧은 이름 (칭호 이름 말고 무기 이름으로)
+WEAPON_SHORT = {
+    "operator": "오퍼", "sniper": "마샬·아웃로", "sheriff": "셰리프", "pistol": "권총", "shotgun": "샷건",
+    "smg": "SMG", "heavy": "오딘·아레스", "ability": "스킬", "vandal": "밴달", "phantom": "팬텀",
+}

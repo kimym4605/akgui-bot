@@ -13,6 +13,7 @@ import aiohttp
 
 from utils import (
     agwi_weekly_store, duo_stats, henrik_api, match_highlights, match_store, rank_timing_store, riot_account_store, stat_art, valorant_coach,
+    weapon_titles,
 )
 from utils.channel_check import restrict_to_channel
 from utils.rank_stats_store import get_kd_percentile, get_sample_size, record_stats
@@ -909,6 +910,13 @@ class Rank(commands.Cog):
         except Exception:  # noqa: BLE001
             log.warning("🎬 플레이 스타일 계산 실패 (%s#%s)", 닉네임, 태그, exc_info=True)
             style = None
+        # 🔫 무기 칭호(2026-12-14): 매일 06:00 계산해 둔 것(`utils/weapon_titles.py`)을 맨 위에. 호출 0회.
+        try:
+            title = weapon_titles.title_line(await weapon_titles.title_for_riot(닉네임, 태그))
+        except Exception:  # noqa: BLE001
+            title = None
+        if title:
+            style = f"{title}\n{style}" if style else title
         if style:
             embed.add_field(name="🎬 플레이 스타일", value=style, inline=False)
 

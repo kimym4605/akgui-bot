@@ -158,8 +158,19 @@ async def collect(member: discord.Member | discord.User, *, evaluate_achievement
     custom_art = (await custom_theme_store.approved_art(member.id)
                   if theme == custom_theme_store.THEME_KEY else None)
 
+    # --- 🔫 무기 칭호 (2026-12-14, 매일 06:00 계산해 둔 것) — 실패하면 배지만 빠져요 ---
+    try:
+        from utils import weapon_titles
+        wt = await weapon_titles.title_for_user(member.id)
+        weapon_title = (weapon_titles.GROUP_BY_KEY[wt["key"]][1]
+                        if wt and wt.get("key") in weapon_titles.GROUP_BY_KEY else None)
+    except Exception:  # noqa: BLE001
+        log.warning("무기 칭호 조회 실패 (user=%s)", member.id, exc_info=True)
+        weapon_title = None
+
     total_games = record["wins"] + record["losses"]
     return {
+        "weapon_title": weapon_title,
         "name": member.display_name,
         "title": title_name,
         "title_color": title_color,
