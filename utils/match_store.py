@@ -1,0 +1,347 @@
+"""📦 전적 저장소 — HenrikDev에서 받아 온 경기를 **버리지 않고** 쌓아 둬요 (2026-12-14).
+
+## 왜
+
+1. **`/전적`이 HenrikDev에 묶여 있었어요.** 2026-12-14 실측: 일주일 22번 중 **8번이 시간 초과**
+   (00:30~01:45에 몰림, HenrikDev 한 번 왕복이 15초를 넘김). 그동안 사람은 16초를 기다리고
+   "시간 초과" 한 줄만 받았어요. 저장해 두면 HenrikDev가 멈춰도 **마지막으로 받아 둔 기록**을
+   바로 보여 줄 수 있어요(`cogs/rank.py`).
+2. **받은 걸 대부분 버리고 있었어요.** v3 경기 목록 응답 하나에 경기마다 라운드 기록(첫킬·설치
+   위치·라운드별 무기와 돈)과 킬 기록(무기·죽은 위치·어시)이 통째로 들어 있어요(한 경기 750KB).
+   우리는 선수별 합계 몇 칸만 읽고 버렸어요. 쌓아 두면 첫킬왕·클러치·무기 칭호·데스 위치
+   히트맵 같은 걸 나중에 만들 수 있어요.
+
+## 🚨 API 호출을 늘리지 않아요
+
+새로 부르는 곳이 없어요. `utils/henrik_api.request`가 **실제로 받아 온 200 응답**을 여기에
+넘겨줘요(`on_response`, 캐시 적중은 안 넘어와요). 그래서 미션 자동확인(30분마다 등록자 전원 ·
+최근 10경기)·`/전적`·내전 KDA·작전판이 받아 오는 경기가 전부 저절로 쌓여요.
+
+## 무엇을 어디에
+
+| 컬렉션 | 하나 = | 내용 | 보관 |
+|---|---|---|---|
+| `val_matches` | 경기 1개 | `summary`: 메타·선수 10명 합계·팀 승패 (v3 모양 그대로, 약 10KB) | 계속 |
+| `val_match_detail` | 경기 1개 | 라운드·킬 기록을 zlib로 압축(약 15KB) | `DETAIL_KEEP_DAYS`일 (TTL) |
+| `val_mmr` | 라이엇 계정 1개 | 마지막으로 받은 티어·RR·최고 티어 | 덮어씀 |
+
+- 🚨 `summary`는 **v3 응답과 같은 모양**이에요(`metadata`·`players.all_players`·`teams`).
+  그래서 `cogs.rank._extract_player_match_stats`·`aggregate_match_stats`가 **고치지 않고**
+  저장된 경기를 그대로 읽어요. 모양을 바꾸면 거기도 같이 봐야 해요.
+- 상세에서 빼는 것: 그림 주소(`assets`·`*_assets`), 라운드 안에 한 번 더 들어 있는
+  `kill_events`(최상위 `kills`와 같은 내용), **킬·설치·해체 순간 10명 전원의 위치**
+  (`player_locations_on_*` — 가장 크고, 지금 쓸 곳이 없어요). 죽은 위치(`victim_death_location`)와
+  설치 위치(`plant_location`)는 남겨요 — 히트맵은 그걸로 그려요.
+- 계정 찾기는 `riots`(소문자 `이름#태그`)로 해요. 등록 정보(`riot_account_store`)가 이름·태그만
+  들고 있어서예요. 이름을 바꾸면 옛 경기는 옛 이름으로 남아요 — 그래서 `puuids`도 같이 적어
+  둬요(나중에 계정 고유 ID로 옮길 때 쓰려고).
+
+## 실패해도 아무것도 막지 않아요
+
+저장은 **뒤에서**(별도 태스크·스레드) 해요. 실패하면 경고 로그만 남기고, 응답을 기다리던
+`/전적`·미션 판정은 그대로 진행돼요.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import zlib
+from datetime import datetime, timezone
+
+from bson import Binary
+from pymongo.errors import DuplicateKeyError
+
+from utils.pokemon_store import _db
+
+log = logging.getLogger(__name__)
+
+_matches = _db["val_matches"]
+_detail = _db["val_match_detail"]
+_mmr = _db["val_mmr"]
+
+# 라운드·킬 상세 보관 기간. 경기 요약(`val_matches`)은 계속 둬요.
+# 하루 30경기 × 15KB × 120일 ≈ 54MB. Atlas 용량을 보고 늘리거나 줄여요.
+DETAIL_KEEP_DAYS = 120
+# 상세를 어떤 모양으로 압축했는지. 모양을 바꾸면 올리고, 읽는 쪽이 이 값을 보고 갈라요.
+DETAIL_FORMAT = 1
+
+# `/전적`이 쓰는 v3 응답 경로. henrik_api가 넘겨주는 path는 쿼리스트링이 없어요.
+MATCHES_PREFIX = "/valorant/v3/matches/"
+MMR_PREFIX = "/valorant/v3/mmr/"
+
+# 선수 칸에서 빼는 것 — 그림 주소·OS 버전 같은, 앞으로도 쓸 일 없는 것들이에요.
+_DROP_PLAYER_KEYS = frozenset({"assets", "platform", "session_playtime", "player_card", "player_title"})
+
+_index_ready = False
+# 띄워두고 안 기다리는 저장 태스크가 GC로 사라지지 않게 잡아둬요.
+_tasks: set[asyncio.Task] = set()
+
+
+def riot_key(name: str, tag: str) -> str:
+    """계정 찾기 열쇠. `/전적`의 이름 비교(`_extract_player_match_stats`)처럼 대소문자를 안 가려요."""
+    return f"{(name or '').strip()}#{(tag or '').strip()}".lower()
+
+
+def _ensure_indexes():
+    global _index_ready
+    if _index_ready:
+        return
+    # `/전적`: 이 계정의 경쟁전(또는 일반전)을 최신순으로 N개
+    _matches.create_index([("riots", 1), ("mode", 1), ("at", -1)])
+    _matches.create_index("puuids")
+    _matches.create_index("at")
+    _detail.create_index("at", expireAfterSeconds=DETAIL_KEEP_DAYS * 86400)
+    _index_ready = True
+
+
+# ------------------------------------------------------------------
+# 경기 하나 → 저장할 모양
+# ------------------------------------------------------------------
+def _match_id(match: dict) -> str | None:
+    return (match.get("metadata") or {}).get("matchid")
+
+
+def _mode_of(meta: dict) -> str:
+    """'competitive' / 'unrated' / 'custom' / 'deathmatch' ... (HenrikDev `mode_id`, 없으면 `mode`)"""
+    return str(meta.get("mode_id") or meta.get("mode") or "").lower()
+
+
+def _started_at(meta: dict) -> datetime | None:
+    raw = meta.get("game_start")
+    try:
+        return datetime.fromtimestamp(float(raw), tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _without_assets(obj):
+    """그림 주소(`assets`, `*_assets`)를 뺀 **새** 객체. 🚨 원본은 건드리지 않아요 —
+    henrik_api 캐시가 같은 객체를 1분간 다른 호출에 다시 내줘요."""
+    if isinstance(obj, dict):
+        return {k: _without_assets(v) for k, v in obj.items()
+                if k != "assets" and not k.endswith("_assets")}
+    if isinstance(obj, list):
+        return [_without_assets(v) for v in obj]
+    return obj
+
+
+def summary_of(match: dict) -> dict:
+    """`/전적` 집계가 읽는 부분만. **v3 응답과 같은 모양**이에요(모듈 설명 참고)."""
+    players = []
+    for p in ((match.get("players") or {}).get("all_players") or []):
+        if isinstance(p, dict):
+            players.append({k: v for k, v in p.items() if k not in _DROP_PLAYER_KEYS})
+    return {
+        "metadata": match.get("metadata") or {},
+        "players": {"all_players": players},
+        "teams": match.get("teams") or {},
+    }
+
+
+def detail_blob(match: dict) -> bytes:
+    """라운드·킬 기록을 줄여서 zlib로 압축해요. 무엇을 빼는지는 모듈 설명 참고."""
+    rounds = []
+    for r in match.get("rounds") or []:
+        if not isinstance(r, dict):
+            continue
+        r = _without_assets(r)                       # 여기서부터는 새 객체라 마음대로 빼도 돼요
+        for ps in r.get("player_stats") or []:
+            if isinstance(ps, dict):
+                ps.pop("kill_events", None)          # 최상위 `kills`와 같은 내용
+        for key in ("plant_events", "defuse_events"):
+            ev = r.get(key)
+            if isinstance(ev, dict):
+                ev.pop("player_locations_on_plant", None)
+                ev.pop("player_locations_on_defuse", None)
+        rounds.append(r)
+    kills = [
+        {k: v for k, v in kill.items()
+         if k != "player_locations_on_kill" and k != "assets" and not k.endswith("_assets")}
+        for kill in (match.get("kills") or []) if isinstance(kill, dict)
+    ]
+    raw = json.dumps({"rounds": rounds, "kills": kills}, ensure_ascii=False, separators=(",", ":"))
+    return zlib.compress(raw.encode("utf-8"), 6)
+
+
+def _doc_of(match: dict, now: datetime) -> dict | None:
+    """저장할 `val_matches` 문서. 저장할 수 없는 경기(시작 시각·선수 없음)는 None."""
+    mid = _match_id(match)
+    meta = match.get("metadata") or {}
+    at = _started_at(meta)
+    if not mid or at is None or match.get("is_available") is False:
+        return None
+    summary = summary_of(match)
+    players = summary["players"]["all_players"]
+    if not players:
+        return None
+    return {
+        "_id": mid,
+        "at": at,
+        "mode": _mode_of(meta),
+        "map": meta.get("map"),
+        "region": meta.get("region"),
+        "riots": sorted({riot_key(p.get("name"), p.get("tag")) for p in players if p.get("name")}),
+        "puuids": sorted({p["puuid"] for p in players if p.get("puuid")}),
+        "summary": summary,
+        "stored_at": now,
+    }
+
+
+# ------------------------------------------------------------------
+# 저장
+# ------------------------------------------------------------------
+def _ingest_sync(matches: list) -> int:
+    """새 경기만 저장하고 **새로 넣은 수**를 돌려줘요.
+
+    미션 자동확인이 30분마다 같은 10경기를 또 받아 와서, 대부분은 이미 있어요. 그래서 먼저
+    있는지 한 번에 물어보고(`$in`), 없는 것만 압축·저장해요."""
+    _ensure_indexes()
+    by_id: dict[str, dict] = {}
+    for m in matches or []:
+        if isinstance(m, dict):
+            mid = _match_id(m)
+            if mid and mid not in by_id:
+                by_id[mid] = m
+    if not by_id:
+        return 0
+    have = {d["_id"] for d in _matches.find({"_id": {"$in": list(by_id)}}, {"_id": 1})}
+    now = datetime.now(timezone.utc)
+    added = 0
+    for mid, m in by_id.items():
+        if mid in have:
+            continue
+        doc = _doc_of(m, now)
+        if doc is None:
+            continue
+        try:
+            _matches.insert_one(doc)
+        except DuplicateKeyError:
+            continue                    # 다른 호출이 방금 넣었어요
+        added += 1
+        if m.get("rounds") or m.get("kills"):
+            try:
+                blob = detail_blob(m)
+                _detail.update_one(
+                    {"_id": mid},
+                    {"$setOnInsert": {"at": doc["at"], "v": DETAIL_FORMAT, "z": Binary(blob)}},
+                    upsert=True,
+                )
+            except Exception:  # noqa: BLE001 — 상세는 덤이에요. 요약은 이미 들어갔어요.
+                log.warning("📦 경기 상세 저장 실패 (%s)", mid, exc_info=True)
+    return added
+
+
+def _save_mmr_sync(data: dict) -> bool:
+    """v3 mmr 응답의 `data`에서 티어·RR·최고 티어만 덮어써요."""
+    acc = data.get("account") or {}
+    if not acc.get("name") or not acc.get("tag") or not isinstance(data.get("current"), dict):
+        return False
+    _mmr.update_one(
+        {"_id": riot_key(acc["name"], acc["tag"])},
+        {"$set": {
+            "current": data.get("current"),
+            "peak": data.get("peak"),
+            "puuid": acc.get("puuid"),
+            "at": datetime.now(timezone.utc),
+        }},
+        upsert=True,
+    )
+    return True
+
+
+async def ingest(matches: list) -> int:
+    try:
+        added = await asyncio.to_thread(_ingest_sync, matches)
+    except Exception:  # noqa: BLE001
+        log.warning("📦 경기 저장 실패", exc_info=True)
+        return 0
+    if added:
+        log.info("📦 경기 %d개를 저장했어요", added)
+    return added
+
+
+async def save_mmr(data: dict) -> None:
+    try:
+        await asyncio.to_thread(_save_mmr_sync, data)
+    except Exception:  # noqa: BLE001
+        log.warning("📦 랭크 정보 저장 실패", exc_info=True)
+
+
+def on_response(path: str, payload) -> None:
+    """`henrik_api`가 200 응답을 받을 때마다 불러요(`henrik_api.add_response_sink`).
+
+    🚨 **여기서 기다리지 않아요.** 저장을 태스크로 띄우고 바로 돌아가요 — 응답을 기다리는
+    `/전적`이 DB 때문에 늦어지면 안 되니까요."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not data:
+        return
+    if path.startswith(MATCHES_PREFIX) and isinstance(data, list):
+        coro = ingest(data)
+    elif path.startswith(MMR_PREFIX) and isinstance(data, dict):
+        coro = save_mmr(data)
+    else:
+        return
+    try:
+        task = asyncio.get_running_loop().create_task(coro)
+    except RuntimeError:                 # 이벤트 루프 밖(스크립트 등)이면 그냥 버려요
+        coro.close()
+        return
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+# ------------------------------------------------------------------
+# 읽기
+# ------------------------------------------------------------------
+def _load_sync(name: str, tag: str, limit: int) -> dict:
+    _ensure_indexes()
+    key = riot_key(name, tag)
+    out: dict = {"last_at": None}
+    for mode in ("competitive", "unrated"):
+        docs = list(
+            _matches.find({"riots": key, "mode": mode}, {"summary": 1, "at": 1})
+            .sort("at", -1).limit(limit)
+        )
+        out[mode] = [d["summary"] for d in docs]
+        if docs:
+            at = docs[0]["at"]
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=timezone.utc)
+            if out["last_at"] is None or at > out["last_at"]:
+                out["last_at"] = at
+    out["mmr"] = _mmr.find_one({"_id": key})
+    return out
+
+
+async def load_for_report(name: str, tag: str, limit: int) -> dict | None:
+    """`/전적`용으로 이 계정의 저장된 경쟁전·일반전(최신순 `limit`개씩)과 마지막 랭크 정보.
+
+    돌려주는 것: `{"competitive": [...], "unrated": [...], "mmr": 문서|None, "last_at": datetime|None}`
+    경기 하나는 v3 모양 그대로예요. **실패하면 None** — 부르는 쪽은 저장된 게 없는 것처럼 하면 돼요."""
+    try:
+        return await asyncio.to_thread(_load_sync, name, tag, limit)
+    except Exception:  # noqa: BLE001
+        log.warning("📦 저장된 전적 읽기 실패 (%s#%s)", name, tag, exc_info=True)
+        return None
+
+
+def load_detail_sync(match_id: str) -> dict | None:
+    """압축해 둔 라운드·킬 기록 `{"rounds": [...], "kills": [...]}`. 없으면(기간 지남) None."""
+    doc = _detail.find_one({"_id": match_id})
+    if not doc:
+        return None
+    return json.loads(zlib.decompress(bytes(doc["z"])).decode("utf-8"))
+
+
+def stats_sync() -> dict:
+    """점검용 숫자(`scripts/report_match_store.py`)."""
+    out = {}
+    for name, col in (("matches", _matches), ("detail", _detail), ("mmr", _mmr)):
+        try:
+            s = _db.command("collStats", col.name)
+            out[name] = {"count": s.get("count", 0), "size": s.get("size", 0),
+                         "storage": s.get("storageSize", 0)}
+        except Exception:  # noqa: BLE001 — 아직 컬렉션이 없으면 에러가 나요
+            out[name] = {"count": 0, "size": 0, "storage": 0}
+    return out

@@ -47,16 +47,25 @@ async def record(
     region: str,
     source: str,
     slow_notice: bool,
+    served: str = "fresh",
+    first_s: float | None = None,
 ) -> None:
-    """실패해도 `/전적`에는 영향을 주지 않아요(로그만 남겨요)."""
+    """실패해도 `/전적`에는 영향을 주지 않아요(로그만 남겨요).
+
+    📦 2026-12-14 저장소가 생기면서 두 칸이 늘었어요:
+      · `served` — 사람이 무엇을 받았나: fresh(새 기록) / stored(저장된 기록만 보고 아직 기다림) /
+        stored+fresh(저장된 기록 → 새 기록으로 바뀜) / stored_only(저장된 기록, 새 기록은 실패) / none(안내·오류)
+      · `first_s` — **첫 리포트가 뜨기까지** 걸린 시간. `total_s`는 여전히 HenrikDev가 끝나기까지예요."""
     doc = {
         "at": datetime.now(timezone.utc),
         "user": int(user),
         "total_s": round(total_s, 2),
-        "outcome": outcome,      # ok / 404 / 429 / timeout / error / http_<code>
+        "outcome": outcome,      # ok / 404 / 429 / timeout / error / no_account / http_<code>
         "region": region,
         "source": source,        # command / profile / menu
         "slow_notice": slow_notice,
+        "served": served,
+        "first_s": round(first_s, 2) if first_s is not None else None,
     }
     for k, v in probe.items():
         if k.startswith("_"):

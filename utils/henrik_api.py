@@ -155,6 +155,31 @@ class _RateLimiter:
 _limiter = _RateLimiter(RATE_LIMIT_PER_MIN, RATE_WINDOW_SECONDS)
 _cache: dict[str, tuple[float, int, dict]] = {}  # key -> (만료시각, status, payload)
 
+# 📦 **받아 온 응답을 버리지 않으려고** 다는 고리예요(2026-12-14 전적 저장소).
+#    `fn(path, payload)`를 **실제로 받아 온 200 응답**마다 불러요(캐시 적중은 안 불러요 — 이미
+#    한 번 넘겼어요). `utils/match_store.on_response`가 `Rank.cog_load`에서 달려요.
+#    🚨 fn은 **바로 돌아와야** 해요(저장은 태스크로 띄우기). 여기서 기다리면 `/전적`이 늦어져요.
+#    🚨 fn이 터져도 응답은 그대로 돌려줘요 — 저장은 덤이에요.
+_sinks: list = []
+
+
+def add_response_sink(fn) -> None:
+    if fn not in _sinks:
+        _sinks.append(fn)
+
+
+def remove_response_sink(fn) -> None:
+    if fn in _sinks:
+        _sinks.remove(fn)
+
+
+def _notify_sinks(path: str, payload) -> None:
+    for fn in list(_sinks):
+        try:
+            fn(path, payload)
+        except Exception:  # noqa: BLE001
+            log.warning("📦 응답 저장 고리 실패: %s", path, exc_info=True)
+
 # ⏱️ **어디서 시간이 갔는지** 세는 계측기예요(2026-12-13 "/전적이 늘어졌다" 조사).
 #    걸린 시간만 재면 "HenrikDev가 느렸는지 / 우리가 한도 때문에 줄 서 있었는지 / 429를
 #    맞고 기다렸는지"를 못 갈라요. 호출부가 `start_probe()`로 dict를 하나 걸어두면, 그 안에서
@@ -344,6 +369,8 @@ async def request(
 
     if status == 200 and cache_ttl > 0:
         _cache[key] = (time.monotonic() + cache_ttl, status, payload)
+    if status == 200:
+        _notify_sinks(path, payload)
 
     return status, payload
 

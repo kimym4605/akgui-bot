@@ -110,6 +110,11 @@ def install(rec, unrated_result=None):
     rank_cog.sync_position_role = _mk_async(
         lambda member, position: rec.position.append(position) or {"status": "unchanged"})
     rank_cog.valorant_coach.coach = _mk_async(lambda stats, tier_name: None)
+    # ⏱️ 시간 기록은 DB에 안 써요. (12/13 v262에서 기록이 생기면서 이 테스트가 `_bg_tasks` 없음으로
+    #    깨져 있었어요 — 2026-12-14에 발견해 같이 고침)
+    rank_cog.rank_timing_store.record = _mk_async(lambda **k: None)
+    # 📦 저장된 기록은 없는 걸로 — 이 파일은 HenrikDev 경로만 봐요(저장소 경로는 test_match_store.py).
+    rank_cog.match_store.load_for_report = _mk_async(lambda name, tag, limit: None)
     # 📊 1~7번은 **글 리포트**의 숫자를 봐요 → 그림 카드는 "못 그렸다"로 두고 예전 글 길을 타요.
     #    그림 길은 맨 아래 8번이 따로 봐요(2026-11-23).
     rank_cog.stat_art.report_card = CARD["fn"]
@@ -141,7 +146,7 @@ def run(mode, unrated_result=None, count=None):
     rec = Rec()
     install(rec, unrated_result)
     cog = rank_cog.Rank.__new__(rank_cog.Rank)
-    cog.session, cog.tier_icons = None, {}
+    cog.session, cog.tier_icons, cog._bg_tasks = None, {}, set()
     asyncio.run(cog.send_rank_report(FakeInter(rec), None, None, None, count, mode=mode))
     return rec
 
@@ -247,7 +252,7 @@ check("티어 역할을 맞춘다", len(a.tier) == 1, str(a.tier))
 rec = Rec()
 install(rec)
 cog = rank_cog.Rank.__new__(rank_cog.Rank)
-cog.session, cog.tier_icons = None, {}
+cog.session, cog.tier_icons, cog._bg_tasks = None, {}, set()
 asyncio.run(cog.send_rank_report(FakeInter(rec), ephemeral=True))
 check("mode를 안 넘기면 기본 모드다 (`/프로필` 🎯 버튼 경로)",
       sorted(rec.fetched) == ["competitive", "unrated"] and len(rec.weekly) == 1, str(rec.fetched))

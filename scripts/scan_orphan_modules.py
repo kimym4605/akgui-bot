@@ -40,6 +40,10 @@ ALLOW = {
     # 카드 거래(2026-12-14 삭제)가 쓰던 지급 함수. 출석 100일 전설 카드를
     # 본인에게 직접 넣어 줄 때 쓸 수 있어 남겨 둔다(조건부 $inc·upsert라 안전).
     "card_store.give_card",
+    # 📦 전적 저장소(2026-12-14). 밖에서 직접 안 부르고, HenrikDev 응답이 올 때 같은 모듈의
+    # `on_response`가 불러요(`Rank.cog_load` → `henrik_api.add_response_sink`). 연결은
+    # `scripts/test_match_store.py` [4]가 확인해요.
+    "match_store.save_mmr",
 }
 
 

@@ -84,6 +84,16 @@ def summarize(rows: list[dict]) -> list[str]:
         f"느림 안내 뜸 {pct(sum(bool(r.get('slow_notice')) for r in rows), n)}"
     )
     out.append("결과: " + ", ".join(f"{k} {v}" for k, v in Counter(r["outcome"] for r in rows).most_common()))
+    # 📦 2026-12-14부터: 사람이 **첫 리포트를 본** 시간과, 저장된 기록으로 버틴 횟수
+    firsts = [r["first_s"] for r in rows if r.get("first_s") is not None]
+    if firsts:
+        served = Counter(r.get("served") or "fresh" for r in rows if "served" in r)
+        out.append(
+            f"📦 첫 리포트까지: 중간값 {quantile(firsts, .5):.1f}초 · 90% {quantile(firsts, .9):.1f}초 · "
+            f"최대 {max(firsts):.1f}초 (기록 {len(firsts)}회)"
+        )
+        out.append("📦 받은 것: " + ", ".join(f"{k} {v}" for k, v in served.most_common())
+                   + "  (stored+fresh = 저장 기록 → 새 기록으로 바뀜 · stored_only = 새 기록 실패, 저장 기록으로 버팀)")
     if slow:
         out.append("10초 넘은 조회의 주된 원인: " + ", ".join(
             f"{k} {v}" for k, v in Counter(cause(r) for r in slow).most_common()

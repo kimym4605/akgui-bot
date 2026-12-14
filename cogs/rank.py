@@ -3,6 +3,7 @@ import asyncio
 import io
 import os
 import time
+from datetime import timedelta, timezone
 from typing import Optional
 
 import discord
@@ -10,7 +11,9 @@ from discord import app_commands
 from discord.ext import commands
 import aiohttp
 
-from utils import agwi_weekly_store, henrik_api, rank_timing_store, riot_account_store, stat_art, valorant_coach
+from utils import (
+    agwi_weekly_store, henrik_api, match_store, rank_timing_store, riot_account_store, stat_art, valorant_coach,
+)
 from utils.channel_check import restrict_to_channel
 from utils.rank_stats_store import get_kd_percentile, get_sample_size, record_stats
 from utils.riot_account_store import get_account, is_matching_account
@@ -24,6 +27,11 @@ log = logging.getLogger(__name__)
 # 주소와 호출량 제한은 utils/henrik_api.py에서 한꺼번에 관리해요.
 REGION_CHOICES = ["kr", "ap", "na", "eu", "latam", "br"]
 SLOW_NOTICE_SECONDS = 5.0  # /전적 조회가 이보다 오래 걸리면 "느려서 조회 중" 안내를 먼저 띄워요(2026-12-13).
+# 📦 HenrikDev를 이만큼 기다려도 안 오면 **저장된 기록을 먼저** 보여줘요(2026-12-14, `utils/match_store.py`).
+#    낮 시간 정상 응답이 3~6초라(12/14 실측) 5초면 대부분은 새 기록이 바로 나가요.
+#    저장된 기록이 없는 사람은 이때 "느려서 조회 중" 안내가 떠요(SLOW_NOTICE_SECONDS와 같은 시점).
+FRESH_BUDGET_SECONDS = 5.0
+_KST = timezone(timedelta(hours=9))
 DEFAULT_MATCH_COUNT = 10  # /전적 명령어에서 기본으로 채우려는 총 경기 수예요. (경쟁전 우선, 부족하면 일반전으로 채워요)
 LOW_ACTIVITY_TARGET = 5   # 경쟁전 자체가 이 숫자 미만인 "저활동 계정"은 목표치를 이만큼으로 낮춰요. (일반전 추가 조회량을 줄여서 느려지는 걸 완화해요)
 
@@ -555,10 +563,11 @@ class Rank(commands.Cog):
         self._bg_tasks: set[asyncio.Task] = set()
 
     @staticmethod
-    async def _slow_notice(reply, done: asyncio.Event):
-        """조회가 SLOW_NOTICE_SECONDS 안에 끝나면 아무것도 안 하고, 넘으면 안내를 띄워 그 메시지를 돌려줘요."""
+    async def _slow_notice(reply, done: asyncio.Event, delay: Optional[float] = None):
+        """조회가 `delay`초(기본 SLOW_NOTICE_SECONDS) 안에 끝나면 아무것도 안 하고, 넘으면 안내를 띄워 그 메시지를 돌려줘요."""
+        delay = SLOW_NOTICE_SECONDS if delay is None else delay
         try:
-            await asyncio.wait_for(done.wait(), timeout=SLOW_NOTICE_SECONDS)
+            await asyncio.wait_for(done.wait(), timeout=max(0.0, delay))
             return None
         except asyncio.TimeoutError:
             pass
@@ -596,11 +605,16 @@ class Rank(commands.Cog):
         timeout = aiohttp.ClientTimeout(total=15)  # 15초 넘게 응답이 없으면 그냥 실패 처리
         self.session = aiohttp.ClientSession(timeout=timeout)
 
+        # 📦 HenrikDev에서 받아 오는 경기·랭크를 저장소에 쌓아요(2026-12-14, `utils/match_store.py`).
+        #    미션 자동확인·내전·작전판이 받아 오는 것까지 **추가 호출 없이** 전부 모여요.
+        henrik_api.add_response_sink(match_store.on_response)
+
         # 티어 아이콘 목록은 자주 안 바뀌니까 봇 켜질 때 한 번만 받아서 캐싱해둬요.
         self.tier_icons = await fetch_tier_icons(self.session)
         log.info(f"🖼️ 티어 아이콘 {len(self.tier_icons)}개를 불러왔어요.")
 
     async def cog_unload(self):
+        henrik_api.remove_response_sink(match_store.on_response)
         if self.session is not None:
             await self.session.close()
 
@@ -639,6 +653,240 @@ class Rank(commands.Cog):
             from cogs import mission
             await mission.on_action(interaction.user.id, "use_rank", interaction, interaction.user)
 
+    # ------------------------------------------------------------------
+    # 📦 저장된 기록 (2026-12-14)
+    # ------------------------------------------------------------------
+    @staticmethod
+    async def _load_stored(닉네임: str, 태그: str, match_count: int, unrated_only: bool) -> Optional[dict]:
+        """저장소에서 이 계정의 기록을 꺼내 **리포트 재료 모양**으로 돌려줘요. 보여줄 게 없으면 None.
+
+        `{"mmr_data": {...}, "comp": [...], "normal": [...], "last_at": datetime}`
+        🚨 경기가 하나도 없으면 None이에요 — 티어만 있는 상태로 "기록을 찾지 못했어요"를 띄우면
+        경기를 안 한 사람처럼 보여요."""
+        stored = await match_store.load_for_report(닉네임, 태그, match_count)
+        if not stored:
+            return None
+        comp = [] if unrated_only else (stored.get("competitive") or [])
+        normal = stored.get("unrated") or []
+        if not comp and not normal:
+            return None
+        mmr_doc = stored.get("mmr") or {}
+        if isinstance(mmr_doc.get("current"), dict):
+            mmr_data = {"current": mmr_doc["current"]}
+        else:
+            # 랭크 정보를 한 번도 못 받아 둔 계정이면, 가장 최근 경쟁전에서 그 판 티어라도 꺼내요(RR은 몰라요).
+            mmr_data = _tier_from_matches(stored.get("competitive") or [], 닉네임, 태그)
+        return {"mmr_data": mmr_data, "comp": comp, "normal": normal, "last_at": stored.get("last_at")}
+
+    async def _build_report(
+        self,
+        interaction: discord.Interaction,
+        닉네임: str,
+        태그: str,
+        *,
+        mode: str,
+        match_count: int,
+        mmr_data: dict,
+        comp_matches: list,
+        normal_matches: list,
+        fresh: bool,
+        is_self_query: bool,
+        note: Optional[str] = None,
+    ) -> dict:
+        """재료(랭크·경쟁전·일반전 목록)로 리포트를 만들어 `reply`/`edit`에 넘길 kwargs를 돌려줘요.
+
+        🚨 **`fresh=False`(저장된 기록)면 아무것도 저장하지 않아요** — 티어·포지션 역할, 상위 % 표본,
+        주간 악귀력, AI 한 줄 평 전부 건너뛰어요. 옛 기록으로 역할이 되돌아가거나, 같은 판이
+        악귀력에 두 번 들어가면 안 되니까요. 보여주기만 해요.
+        `note`는 리포트 맨 위에 붙는 안내예요(저장된 기록이라는 것 등)."""
+        unrated_only = mode == MODE_UNRATED
+        current = mmr_data.get("current") or {}
+        tier = current.get("tier") or {}
+        tier_name = tier.get("name") or "정보 없음"
+        tier_id = tier.get("id")
+        rr = current.get("rr")
+        footer = None if fresh else STORED_FOOTER
+
+        # ---- 티어 역할 자동 동기화 ----
+        # 등록된 본인 계정을 조회한 경우에만: 역할이 없으면 새로 부여, 있는데 다르면 교체, 이미 맞으면 그대로 둬요.
+        role_sync_note = None
+        member = interaction.user if isinstance(interaction.user, discord.Member) else None
+        korean_tier = parse_korean_tier(tier_name)
+
+        if fresh and is_self_query and member is not None and korean_tier is not None:
+            # 새로 역할을 만들 때 이미지 아이콘으로 쓰려고, 티어 아이콘을 미리 다운로드해둬요.
+            # (이미 있는 역할을 재사용하는 경우엔 안 쓰이지만, 매번 새로 판별하기보단 그냥 가볍게 받아둬요)
+            icon_bytes = None
+            icon_url = self.tier_icons.get(tier_id) if tier_id is not None else None
+            if icon_url:
+                try:
+                    async with self.session.get(icon_url) as icon_resp:
+                        if icon_resp.status == 200:
+                            icon_bytes = await icon_resp.read()
+                except Exception as error:  # noqa: BLE001
+                    log.warning(f"⚠️ 티어 아이콘 이미지를 다운로드하지 못했어요: {error}")
+
+            try:
+                sync_result = await sync_tier_role(member, korean_tier, icon_bytes=icon_bytes)
+                if sync_result["status"] == "new":
+                    role_sync_note = f"🏷️ 티어 역할을 **{sync_result['role'].name}**(으)로 새로 부여했어요."
+                elif sync_result["status"] == "updated":
+                    role_sync_note = (
+                        f"🔄 티어 역할을 **{sync_result['previous']} → {sync_result['role'].name}**(으)로 갱신했어요."
+                    )
+                elif sync_result["status"] == "cleaned":
+                    removed = " · ".join(sync_result.get("removed") or [])
+                    role_sync_note = (
+                        f"🧹 티어 역할은 **{sync_result['role'].name}** 그대로예요. "
+                        f"같이 달려 있던 옛 역할({removed})은 치웠어요."
+                    )
+                # status가 "unchanged"면 이미 맞는 상태라 별도 안내 없이 넘어가요.
+            except discord.Forbidden:
+                role_sync_note = "⚠️ 봇에게 역할 관리 권한이 없어서 티어 역할을 갱신하지 못했어요."
+
+        if unrated_only:
+            # 🎮 일반전만: 경쟁전을 한 판도 안 섞어요. 저활동 보정(`LOW_ACTIVITY_TARGET`)도
+            #    안 해요 — 그건 "경쟁전이 적을 때 일반전을 얼마나 섞을지"를 정하는 장치예요.
+            stats = aggregate_match_stats(
+                normal_matches[:match_count], 닉네임, 태그, tier_id=tier_id, rr=rr
+            )
+            comp_count, used_fallback, effective_target = 0, False, match_count
+        else:
+            comp_stats = aggregate_match_stats(comp_matches, 닉네임, 태그, tier_id=tier_id, rr=rr)
+            comp_count = comp_stats["matches_counted"] if comp_stats else 0
+
+            stats = comp_stats
+            used_fallback = False
+
+            # 경쟁전 자체가 적은 "저활동 계정"이면, 목표치를 낮춰서(최소 LOW_ACTIVITY_TARGET) 일반전 반영량을 줄여요.
+            effective_target = match_count
+            if comp_count < LOW_ACTIVITY_TARGET:
+                effective_target = min(match_count, LOW_ACTIVITY_TARGET)
+
+            # 경쟁전만으로 목표 경기 수를 못 채우면, 이미 받아둔 일반전 중 부족한 만큼만 합쳐요.
+            if comp_count < effective_target:
+                remaining = effective_target - comp_count
+                combined_matches = comp_matches + normal_matches[:remaining]
+                combined_stats = aggregate_match_stats(combined_matches, 닉네임, 태그, tier_id=tier_id, rr=rr)
+                if combined_stats is not None and combined_stats["matches_counted"] > comp_count:
+                    stats = combined_stats
+                    used_fallback = True
+
+        if stats is None:
+            embed = discord.Embed(
+                title=f"🎮 [{닉네임}#{태그}] 님의 발로란트 {'일반전 ' if unrated_only else ''}전적 리포트",
+                description=_with_note(
+                    note,
+                    f"🏆 현재 티어: **{tier_name}**" + (f" ({rr} RR)" if rr is not None else "") + "\n\n"
+                    + (
+                        "최근 **일반전** 기록을 찾지 못했어요. (일반전을 안 했거나 기록이 비공개일 수 있어요)"
+                        if unrated_only else
+                        "최근 경기 기록을 찾지 못했어요. (경기 기록이 없거나 비공개일 수 있어요)"
+                    ),
+                ),
+                color=0xFF4655,
+            )
+            if tier_id is not None and tier_id in self.tier_icons:
+                embed.set_thumbnail(url=self.tier_icons[tier_id])
+            if role_sync_note:
+                embed.add_field(name="티어 역할", value=role_sync_note, inline=False)
+            embed.set_footer(text=footer or "출처: HenrikDev API (비공식)")
+            return {"embed": embed}
+
+        # "상위 %" 계산용으로 이번 조회 결과를 저장해둬요.
+        # 🎮 일반전만 본 기록은 안 넣어요 — 표본은 닉네임당 한 줄이라, 넣으면 그 사람의
+        #    기록이 일반전 숫자로 덮어써지고 남들의 상위 %까지 틀어져요.
+        if fresh and not unrated_only:
+            record_stats(f"{닉네임}#{태그}", stats["kd"], stats["agwi_score"])
+
+        # 주간 악귀력(프로필 카드 · 주간 랭킹용) 스냅샷이에요.
+        #
+        # **본인 계정을 조회했을 때만** 적어요. 남의 계정을 대신 조회한 걸 그 사람 기록으로
+        # 넣으면 안 되고, 조회한 사람 기록으로 넣으면 더더욱 안 되니까요.
+        # 같은 주에 여러 번 돌리면 가장 높은 점수만 남아요(agwi_weekly_store 설명 참고).
+        # 🎮 그래서 일반전만 본 기록은 안 넣어요. "가장 높은 점수만 남는다"와 겹치면
+        #    일반전으로 점수를 끌어올려 주간 랭킹에 올리는 길이 생겨요.
+        if fresh and is_self_query and not unrated_only:
+            await agwi_weekly_store.record(
+                interaction.user.id,
+                stats["agwi_score"],
+                stats["agwi_grade"],
+                f"{닉네임}#{태그}",
+                # 프로필 카드에 그대로 찍을 간략 전적이에요. 카드는 HenrikDev를 한 번도
+                # 부르지 않으니(분당 30회를 서버 전체가 나눠 씀), 여기서 손에 들어온 값을
+                # 같이 적어두는 게 유일한 통로예요.
+                stats={
+                    "kd": round(stats["kd"], 2),
+                    "winRate": round(stats["win_rate"], 1),
+                    "hs": round(stats["hs_percent"], 1),
+                    "matches": stats["matches_counted"],
+                    # 🎴 2026-11-24 프로필 카드 '발로란트 전적' 칸용 — 이미 계산된 값만 더 적어요.
+                    "wins": stats.get("wins", 0),
+                    "losses": max(0, stats["matches_counted"] - stats.get("wins", 0)),
+                    "adr": round(stats.get("adr") or 0, 1),
+                    "acs": round(stats.get("acs") or 0),
+                    "tierId": stats.get("tier_id"),
+                    "agents": [name for name, _ in (stats.get("agents_ranked") or [])][:3],
+                    "recent": [bool(won) for won, _ in (stats.get("recent") or [])][:10],
+                },
+            )
+
+        # ---- 포지션 역할 자동 동기화 ----
+        # 티어 역할과 동일하게, 등록된 본인 계정을 조회한 경우에만 적용돼요.
+        # 🎮 일반전만 볼 땐 건드리지 않아요. 경쟁전과 일반전에서 고르는 요원이 다른 사람은
+        #    모드를 바꿔 조회할 때마다 역할이 왔다 갔다 하게 돼요.
+        position_sync_note = None
+        top_position = stats.get("top_position")
+
+        if fresh and is_self_query and member is not None and top_position is not None and not unrated_only:
+            try:
+                pos_result = await sync_position_role(member, top_position)
+                if pos_result["status"] == "new":
+                    position_sync_note = f"🎯 포지션 역할을 **{pos_result['role'].name}**(으)로 새로 부여했어요."
+                elif pos_result["status"] == "updated":
+                    position_sync_note = (
+                        f"🔀 포지션 역할을 **{pos_result['previous']} → {pos_result['role'].name}**(으)로 갱신했어요."
+                    )
+            except discord.Forbidden:
+                position_sync_note = "⚠️ 봇에게 역할 관리 권한이 없어서 포지션 역할을 갱신하지 못했어요."
+
+        # 📊 전적 카드 그림(2026-11-23). 그리면 글은 안내만 남기고, 못 그리면 예전 글 리포트 그대로.
+        card = await stat_art.report_card(
+            report_card_data(닉네임, 태그, tier_name, rr, tier_id, stats, comp_count, used_fallback, mode))
+        embed = build_summary_embed(
+            닉네임, 태그, tier_name, rr, stats, comp_count, used_fallback, effective_target, mode=mode,
+            compact=card is not None,
+        )
+        if note:
+            embed.description = _with_note(note, embed.description or "")
+        if footer:
+            embed.set_footer(text=footer)
+        out: dict = {}
+        if card is not None:
+            out["file"] = discord.File(io.BytesIO(card), filename=REPORT_CARD_FILE)
+            embed.set_image(url=f"attachment://{REPORT_CARD_FILE}")
+        elif tier_id is not None and tier_id in self.tier_icons:
+            embed.set_thumbnail(url=self.tier_icons[tier_id])
+
+        # 🎯 AI 한 줄 평 (2026-10-18). 숫자를 "뭘 고치면 되는지"로 바꿔줘요.
+        #
+        # 🚨 **실패해도 전적은 그대로 나가야 해요.** `coach()`는 키가 없든 크레딧이
+        #    떨어졌든 **None을 줄 뿐 예외를 안 올려요**(`utils/ai.py` 참고). 그래서
+        #    여기선 if 하나면 충분하고, try로 감쌀 필요가 없어요.
+        # 💰 전적이 그대로면 캐시가 받아서 호출이 안 일어나요(연타해도 한 번만 과금).
+        # 📦 저장된 기록엔 안 붙여요 — 곧 새 기록으로 바뀌는 화면이라, 붙이면 한 번 조회에 두 번 과금돼요.
+        if fresh:
+            coach_note = await valorant_coach.coach(stats, tier_name)
+            if coach_note:
+                embed.add_field(name="🎯 한 줄 평", value=coach_note, inline=False)
+        if role_sync_note:
+            embed.add_field(name="티어 역할", value=role_sync_note, inline=False)
+        if position_sync_note:
+            embed.add_field(name="포지션 역할", value=position_sync_note, inline=False)
+        out["embed"] = embed
+        out["view"] = RankDetailView(닉네임, 태그, stats, comp_count, used_fallback, mode=mode)
+        return out
+
     async def send_rank_report(
         self,
         interaction: discord.Interaction,
@@ -655,7 +903,7 @@ class Rank(commands.Cog):
         (`/전적`이 미션을 올릴지 이걸로 정해요). `/전적` 명령과 **`/프로필` 카드의 🎯 버튼**이 같이 써요.
 
         원래 이 내용은 `/전적` 명령 본문에 통째로 들어 있었는데, 프로필에서도 같은 리포트를
-        보여주게 되면서 갈라냈어요. 조회·집계·역할 동기화가 전부 여기 있고 명령은 호출만 해요.
+        보여주게 되면서 갈라냈어요. 조회는 여기, 집계·역할 동기화·그림은 `_build_report`에 있어요.
 
         ⚠️ 부르기 전에 `interaction.response.defer()`가 끝나 있어야 해요(HenrikDev 왕복이
         3초를 자주 넘겨서, 이 함수는 전부 followup으로만 응답해요).
@@ -665,7 +913,16 @@ class Rank(commands.Cog):
         그 채널이 전적 리포트로 도배되지 않아요.
 
         mode=MODE_UNRATED면 일반전만 모아서 보여줘요. 🚨 그 기록은 **보여주기만** 하고
-        상위 % 표본·주간 악귀력·포지션 역할에는 안 넣어요(이유는 `MODE_AUTO` 위 주석)."""
+        상위 % 표본·주간 악귀력·포지션 역할에는 안 넣어요(이유는 `MODE_AUTO` 위 주석).
+
+        📦 **저장된 기록으로 먼저 보여주기** (2026-12-14, `utils/match_store.py`):
+          · HenrikDev가 `FRESH_BUDGET_SECONDS` 안에 오면 → 예전과 똑같이 새 기록으로 보여줘요.
+          · 안 오면 → 저장된 기록이 있으면 **그걸 먼저** 보여주고, 새 기록이 오면 **같은 메시지를
+            새 기록으로 바꿔요.** 끝내 실패하면 저장된 기록을 그대로 두고 "응답이 없다"고 적어요.
+          · 금방 실패해도(429·5xx·시간 초과) 저장된 기록이 있으면 오류 대신 그걸 보여줘요.
+          · 저장된 기록도 없으면 → 예전처럼 "느려서 조회 중" 안내를 띄우고 기다려요.
+          · 🚨 404(계정 없음·랭크 정보 없음)는 저장된 기록으로 덮지 않아요 — 다시 해도 똑같은
+            실패라, 옛 기록을 보여주면 문제가 가려져요."""
         unrated_only = mode == MODE_UNRATED
         # 🖱️ `subject` = **누구의 등록 계정을 볼지**(2026-12-09 우클릭 메뉴 '전적 보기').
         #    비우면 누른 사람 본인. 남을 볼 땐 `is_self_query`를 꺼서 역할·지역·주간 악귀력을
@@ -730,27 +987,15 @@ class Rank(commands.Cog):
                 fetch_matches_by_mode(self.session, headers, region, 닉네임, 태그, match_count, mode="unrated"),
             )
 
-        # ⏱️ 2026-12-13 "/전적이 늘어졌다" — 원인은 봇이 아니라 HenrikDev(가끔 느림·분당 30회 한도)였어요.
-        #   A) 한 번마다 걸린 시간과 **어디서 시간이 갔는지**(줄 서기·429·시간 초과·API 왕복)를
-        #      `rank_timing`에 남겨요. 1주일 모아서 `scripts/report_rank_timing.py`로 판단해요.
-        #   B) SLOW_NOTICE_SECONDS가 지나도 안 끝나면 "느려서 조회 중"을 먼저 띄우고, 끝나면 지워요.
-        #      defer의 "생각 중…"만 10초 넘게 떠 있으면 봇이 죽은 줄 알거든요.
-        probe = henrik_api.start_probe()
-        fetch_done = asyncio.Event()
-        slow_task = asyncio.create_task(self._slow_notice(reply, fetch_done))
-        outcome = "error"
-        mmr_status = None
-        _t0 = time.monotonic()
-        try:
+        async def fetch_fresh() -> dict:
+            """HenrikDev에서 새로 받아 와요. 지역이 틀렸으면 한 번 고쳐서 다시 받아요."""
+            nonlocal region
+            _t0 = time.monotonic()
             # 티어 + 경쟁전 + 일반전 최근 경기를 전부 동시에 보내요.
             # 일반전은 경쟁전 표본이 부족할 때만 쓰지만, 그때 가서 순차로 한 번 더 요청하면
             # (HenrikDev 응답이 원래 느려서) 왕복이 하나 더 붙어 체감 속도가 크게 느려지길래
             # 필요 여부와 상관없이 항상 병렬로 미리 받아둬요.
-            (
-                (mmr_status, mmr_payload),
-                (comp_status, comp_payload),
-                (normal_status, normal_payload),
-            ) = await fetch_all(region)
+            mmr, comp, normal = await fetch_all(region)
             _what = "티어+일반전" if unrated_only else "티어+경쟁전+일반전"
             log.info(
                 f"⏱️ [{닉네임}#{태그}] {_what} 동시조회({region}): {time.monotonic() - _t0:.2f}초"
@@ -762,80 +1007,161 @@ class Rank(commands.Cog):
             # 🌏 404면 **지역이 틀린 것**일 수 있어요(계정이 없는 게 아니라).
             # 그때만 지역을 한 번 알아보고, 다르면 다시 조회해요. 정상 경로에서는
             # 추가 호출이 0회예요 — 분당 30회를 봇 전체가 나눠 쓰거든요.
-            if mmr_status == 404:
+            if mmr[0] == 404:
                 real_region, detect_status = await henrik_api.detect_region(
                     self.session, headers, 닉네임, 태그
                 )
                 if real_region and real_region != region:
                     log.info(f"🌏 [{닉네임}#{태그}] 지역이 {region}가 아니라 {real_region}이었어요. 다시 조회해요.")
                     region = real_region
-                    (
-                        (mmr_status, mmr_payload),
-                        (comp_status, comp_payload),
-                        (normal_status, normal_payload),
-                    ) = await fetch_all(region)
+                    mmr, comp, normal = await fetch_all(region)
                     # 본인 계정일 때만 저장해요 — 남의 닉네임을 검색해서 내 지역이
                     # 덮어써지면 안 되니까요(티어 역할 자동갱신과 같은 이유예요).
                     if is_self_query:
                         riot_account_store.set_region(interaction.user.id, region)
                 elif detect_status == 404:
                     # 계정 자체가 없어요. 지역 문제가 아니라 오타·개명이에요.
-                    outcome = "no_account"
-                    await self._end_slow_notice(fetch_done, slow_task)
-                    await reply(
-                        f"❌ **{닉네임}#{태그}** 라는 라이엇 계정을 찾을 수 없어요.\n"
-                        f"닉네임과 태그를 다시 확인해주세요. (태그는 `#` **뒷부분만** 적어요)"
-                    )
-                    return
-            outcome = {200: "ok", 404: "404", 429: "429"}.get(mmr_status, f"http_{mmr_status}")
-        except asyncio.TimeoutError:
-            outcome = "timeout"
-            await self._end_slow_notice(fetch_done, slow_task)
-            await reply("HenrikDev API 응답이 너무 느려서 시간 초과됐어요. 잠시 후 다시 시도해주세요.")
-            return
-        except Exception as error:  # noqa: BLE001
-            log.exception("전적 조회 중 예외: %s", error)
-            await self._end_slow_notice(fetch_done, slow_task)
-            await reply("조회 중 오류가 발생했어요. 잠시 후 다시 시도해주세요.")
-            return
-        finally:
-            total_s = time.monotonic() - _t0
-            henrik_api.stop_probe(probe)
-            shown_notice = await self._end_slow_notice(fetch_done, slow_task)
-            # 기록은 기다리지 않아요 — DB가 느려도 리포트가 늦어지면 안 되니까요.
-            _task = asyncio.create_task(rank_timing_store.record(
-                user=owner.id,
-                total_s=total_s,
-                probe=probe,
-                outcome=outcome,
-                region=region,
-                source="menu" if viewing_other else ("profile" if ephemeral else "command"),
-                slow_notice=shown_notice,
-            ))
-            self._bg_tasks.add(_task)
-            _task.add_done_callback(self._bg_tasks.discard)
+                    return {"no_account": True}
+            return {"mmr": mmr, "comp": comp, "normal": normal}
 
-        if mmr_status == 429:
-            # 게이트웨이가 한 번 재시도하고도 막힌 경우예요. HenrikDev가 주는 영어 원문
-            # ("Rate limit exceeded, please try again later...")을 그대로 보여주면
-            # 뭘 어쩌라는 건지 알 수 없어서, 몇 초 뒤에 다시 하면 되는지로 안내해요.
-            wait = henrik_api.retry_after_of(mmr_payload)
-            await reply(
-                f"⏳ 지금 전적 조회 요청이 몰려서 잠시 막혔어요. **{wait}초쯤 뒤에** 다시 시도해주세요!\n"
-                f"(발로란트 전적 API가 분당 조회 횟수를 제한하고 있어요)"
+        # ⏱️ 2026-12-13 "/전적이 늘어졌다" — 원인은 봇이 아니라 HenrikDev(가끔 느림·분당 30회 한도)였어요.
+        #   A) 한 번마다 걸린 시간과 **어디서 시간이 갔는지**(줄 서기·429·시간 초과·API 왕복)를
+        #      `rank_timing`에 남겨요. 1주일 모아서 `scripts/report_rank_timing.py`로 판단해요.
+        #   B) 오래 걸리면 저장된 기록을 먼저 보여주거나(📦), 없으면 "느려서 조회 중"을 띄웠다가 지워요.
+        #      defer의 "생각 중…"만 10초 넘게 떠 있으면 봇이 죽은 줄 알거든요.
+        # 🚨 계측기는 태스크를 띄우기 **전에** 걸어요 — 태스크가 그 순간의 컨텍스트를 복사해 가요.
+        probe = henrik_api.start_probe()
+        _t0 = time.monotonic()
+        fresh_task = asyncio.create_task(fetch_fresh())
+        timing = {"outcome": "error", "served": "none", "first_s": None, "fresh_s": None, "notice": False}
+
+        def shown(how: str):
+            timing["served"] = how
+            if timing["first_s"] is None:
+                timing["first_s"] = time.monotonic() - _t0
+
+        try:
+            stored = None           # 저장된 기록(리포트 재료) — 필요할 때만 읽어요
+            stored_loaded = False
+            stored_msg = None       # 저장된 기록으로 먼저 보낸 메시지 (새 기록이 오면 고쳐요)
+            stored_sent = False
+            fetch_done = asyncio.Event()
+            slow_task = None
+
+            async def stored_report(note: str) -> dict:
+                return await self._build_report(
+                    interaction, 닉네임, 태그, mode=mode, match_count=match_count,
+                    mmr_data=stored["mmr_data"], comp_matches=stored["comp"], normal_matches=stored["normal"],
+                    fresh=False, is_self_query=is_self_query, note=note,
+                )
+
+            done, _ = await asyncio.wait({fresh_task}, timeout=FRESH_BUDGET_SECONDS)
+            if not done:
+                # 📦 HenrikDev가 늦어요. 저장된 기록이 있으면 그걸 먼저 보여줘요.
+                stored = await self._load_stored(닉네임, 태그, match_count, unrated_only)
+                stored_loaded = True
+                if stored is not None:
+                    stored_msg = await reply(**await stored_report(_stored_note(stored["last_at"], waiting=True)),
+                                             wait=True)
+                    stored_sent = True
+                    shown("stored")
+                else:
+                    # 저장된 것도 없으면 예전처럼 "느려서 조회 중" 안내를 띄우고 기다려요.
+                    slow_task = asyncio.create_task(self._slow_notice(reply, fetch_done, delay=0))
+
+            fresh = None
+            try:
+                fresh = await fresh_task
+            except asyncio.TimeoutError:
+                timing["outcome"] = "timeout"
+            except Exception as error:  # noqa: BLE001
+                log.exception("전적 조회 중 예외: %s", error)
+                timing["outcome"] = "error"
+            finally:
+                timing["fresh_s"] = time.monotonic() - _t0
+                henrik_api.stop_probe(probe)
+                if slow_task is not None:
+                    timing["notice"] = await self._end_slow_notice(fetch_done, slow_task)
+
+            mmr_status = mmr_payload = comp_status = comp_payload = normal_status = normal_payload = None
+            if fresh is not None and fresh.get("no_account"):
+                timing["outcome"] = "no_account"
+            elif fresh is not None:
+                (mmr_status, mmr_payload) = fresh["mmr"]
+                (comp_status, comp_payload) = fresh["comp"]
+                (normal_status, normal_payload) = fresh["normal"]
+                timing["outcome"] = {200: "ok", 404: "404", 429: "429"}.get(mmr_status, f"http_{mmr_status}")
+
+            usable = (
+                timing["outcome"] == "ok"
+                and "data" in (mmr_payload or {})
+                # 🎮 일반전만 볼 땐 일반전 목록이 **유일한 재료**예요. 못 받아왔는데 그냥 넘어가면
+                #    "기록을 찾지 못했어요"가 떠서, 조회 실패가 "일반전을 안 한 사람"으로 보여요.
+                #    (기본 모드는 한쪽을 못 받아도 다른 쪽으로 리포트가 나가서 이 검사가 없어요.)
+                and (not unrated_only or normal_status == 200)
             )
-            return
 
-        if mmr_status != 200 or "data" not in mmr_payload:
-            errors = mmr_payload.get("errors") or [{}]
-            message = errors[0].get("message", "조회에 실패했어요. 닉네임/태그/지역을 확인해주세요.")
-            await reply(f"오류: {message}")
-            return
+            if usable:
+                comp_matches = (comp_payload.get("data") or []) if comp_status == 200 else []
+                normal_matches = (normal_payload.get("data") or []) if normal_status == 200 else []
+                report = await self._build_report(
+                    interaction, 닉네임, 태그, mode=mode, match_count=match_count,
+                    mmr_data=mmr_payload["data"] or {}, comp_matches=comp_matches, normal_matches=normal_matches,
+                    fresh=True, is_self_query=is_self_query,
+                )
+                if stored_sent and await _edit_report(stored_msg, report):
+                    shown("stored+fresh")
+                else:
+                    await reply(**report)
+                    shown("fresh")
+                return True
 
-        # 🎮 일반전만 볼 땐 일반전 목록이 **유일한 재료**예요. 못 받아왔는데 그냥 넘어가면
-        #    아래에서 "기록을 찾지 못했어요"가 떠서, 조회 실패가 "일반전을 안 한 사람"으로 보여요.
-        #    (기본 모드는 한쪽을 못 받아도 다른 쪽으로 리포트가 나가서 이 검사가 없어요.)
-        if unrated_only and normal_status != 200:
+            # ---- 새 기록을 못 받았어요 ----
+            # 🚨 404·계정 없음은 저장된 기록으로 덮지 않아요(다시 해도 똑같은 실패예요).
+            transient = timing["outcome"] in ("timeout", "error", "429") or timing["outcome"].startswith("http_5") \
+                or (timing["outcome"] == "ok" and unrated_only)   # 일반전 목록만 실패한 경우
+            if stored_sent:
+                # 저장된 기록은 이미 나갔어요. 안내만 "응답이 없다"로 바꿔요.
+                await _edit_report(stored_msg, await stored_report(_stored_note(stored["last_at"], waiting=False)))
+                shown("stored_only")
+                return True
+            if transient:
+                if not stored_loaded:
+                    stored = await self._load_stored(닉네임, 태그, match_count, unrated_only)
+                if stored is not None:
+                    await reply(**await stored_report(_stored_note(stored["last_at"], waiting=False)))
+                    shown("stored_only")
+                    return True
+
+            # ---- 저장된 기록도 없어요: 예전 안내 그대로 ----
+            if timing["outcome"] == "no_account":
+                await reply(
+                    f"❌ **{닉네임}#{태그}** 라는 라이엇 계정을 찾을 수 없어요.\n"
+                    f"닉네임과 태그를 다시 확인해주세요. (태그는 `#` **뒷부분만** 적어요)"
+                )
+                return
+            if timing["outcome"] == "timeout":
+                await reply("HenrikDev API 응답이 너무 느려서 시간 초과됐어요. 잠시 후 다시 시도해주세요.")
+                return
+            if fresh is None:
+                await reply("조회 중 오류가 발생했어요. 잠시 후 다시 시도해주세요.")
+                return
+            if mmr_status == 429:
+                # 게이트웨이가 한 번 재시도하고도 막힌 경우예요. HenrikDev가 주는 영어 원문
+                # ("Rate limit exceeded, please try again later...")을 그대로 보여주면
+                # 뭘 어쩌라는 건지 알 수 없어서, 몇 초 뒤에 다시 하면 되는지로 안내해요.
+                wait = henrik_api.retry_after_of(mmr_payload)
+                await reply(
+                    f"⏳ 지금 전적 조회 요청이 몰려서 잠시 막혔어요. **{wait}초쯤 뒤에** 다시 시도해주세요!\n"
+                    f"(발로란트 전적 API가 분당 조회 횟수를 제한하고 있어요)"
+                )
+                return
+            if mmr_status != 200 or "data" not in mmr_payload:
+                errors = mmr_payload.get("errors") or [{}]
+                message = errors[0].get("message", "조회에 실패했어요. 닉네임/태그/지역을 확인해주세요.")
+                await reply(f"오류: {message}")
+                return
+            # 여기까지 왔으면 일반전만 보는데 일반전 목록을 못 받은 경우예요.
             if normal_status == 429:
                 wait = henrik_api.retry_after_of(normal_payload)
                 await reply(
@@ -845,191 +1171,77 @@ class Rank(commands.Cog):
             else:
                 await reply("일반전 기록을 불러오지 못했어요. 잠시 후 다시 시도해주세요.")
             return
+        finally:
+            if not fresh_task.done():
+                # 여기까지 와서 안 끝났다면 위에서 예외가 난 거예요. 받아 오던 건 그대로 두되(저장소에
+                # 쌓이도록), 결과를 아무도 안 받으면 "Task exception was never retrieved"가 찍혀요.
+                fresh_task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            # 기록은 기다리지 않아요 — DB가 느려도 리포트가 늦어지면 안 되니까요.
+            _task = asyncio.create_task(rank_timing_store.record(
+                user=owner.id,
+                total_s=timing["fresh_s"] if timing["fresh_s"] is not None else time.monotonic() - _t0,
+                probe=probe,
+                outcome=timing["outcome"],
+                region=region,
+                source="menu" if viewing_other else ("profile" if ephemeral else "command"),
+                slow_notice=timing["notice"],
+                served=timing["served"],
+                first_s=timing["first_s"],
+            ))
+            self._bg_tasks.add(_task)
+            _task.add_done_callback(self._bg_tasks.discard)
 
-        mmr_data = mmr_payload["data"] or {}
-        current = mmr_data.get("current") or {}
-        tier = current.get("tier") or {}
-        tier_name = tier.get("name") or "정보 없음"
-        tier_id = tier.get("id")
-        rr = current.get("rr")
 
-        # ---- 티어 역할 자동 동기화 ----
-        # 등록된 본인 계정을 조회한 경우에만: 역할이 없으면 새로 부여, 있는데 다르면 교체, 이미 맞으면 그대로 둬요.
-        role_sync_note = None
-        member = interaction.user if isinstance(interaction.user, discord.Member) else None
-        korean_tier = parse_korean_tier(tier_name)
+STORED_FOOTER = "출처: 악귀봇 전적 저장소 (HenrikDev에서 받아 둔 기록) · 악귀 스코어는 자체 산출 지표예요"
 
-        if is_self_query and member is not None and korean_tier is not None:
-            # 새로 역할을 만들 때 이미지 아이콘으로 쓰려고, 티어 아이콘을 미리 다운로드해둬요.
-            # (이미 있는 역할을 재사용하는 경우엔 안 쓰이지만, 매번 새로 판별하기보단 그냥 가볍게 받아둬요)
-            icon_bytes = None
-            icon_url = self.tier_icons.get(tier_id) if tier_id is not None else None
-            if icon_url:
-                try:
-                    async with self.session.get(icon_url) as icon_resp:
-                        if icon_resp.status == 200:
-                            icon_bytes = await icon_resp.read()
-                except Exception as error:  # noqa: BLE001
-                    log.warning(f"⚠️ 티어 아이콘 이미지를 다운로드하지 못했어요: {error}")
 
-            try:
-                sync_result = await sync_tier_role(member, korean_tier, icon_bytes=icon_bytes)
-                if sync_result["status"] == "new":
-                    role_sync_note = f"🏷️ 티어 역할을 **{sync_result['role'].name}**(으)로 새로 부여했어요."
-                elif sync_result["status"] == "updated":
-                    role_sync_note = (
-                        f"🔄 티어 역할을 **{sync_result['previous']} → {sync_result['role'].name}**(으)로 갱신했어요."
-                    )
-                elif sync_result["status"] == "cleaned":
-                    removed = " · ".join(sync_result.get("removed") or [])
-                    role_sync_note = (
-                        f"🧹 티어 역할은 **{sync_result['role'].name}** 그대로예요. "
-                        f"같이 달려 있던 옛 역할({removed})은 치웠어요."
-                    )
-                # status가 "unchanged"면 이미 맞는 상태라 별도 안내 없이 넘어가요.
-            except discord.Forbidden:
-                role_sync_note = "⚠️ 봇에게 역할 관리 권한이 없어서 티어 역할을 갱신하지 못했어요."
+def _with_note(note: Optional[str], text: str) -> str:
+    """안내를 리포트 **맨 위**에 붙여요(그림 카드일 땐 글이 거의 없어서 위에 둬야 보여요)."""
+    text = (text or "").strip()
+    if not note:
+        return text
+    return f"{note}\n\n{text}" if text else note
 
-        comp_matches = (comp_payload.get("data") or []) if comp_status == 200 else []
-        normal_matches = (normal_payload.get("data") or []) if normal_status == 200 else []
 
-        if unrated_only:
-            # 🎮 일반전만: 경쟁전을 한 판도 안 섞어요. 저활동 보정(`LOW_ACTIVITY_TARGET`)도
-            #    안 해요 — 그건 "경쟁전이 적을 때 일반전을 얼마나 섞을지"를 정하는 장치예요.
-            stats = aggregate_match_stats(
-                normal_matches[:match_count], 닉네임, 태그, tier_id=tier_id, rr=rr
-            )
-            comp_count, used_fallback, effective_target = 0, False, match_count
-        else:
-            comp_stats = aggregate_match_stats(comp_matches, 닉네임, 태그, tier_id=tier_id, rr=rr)
-            comp_count = comp_stats["matches_counted"] if comp_stats else 0
+def _stored_note(last_at, *, waiting: bool) -> str:
+    """📦 저장된 기록이라는 안내. `waiting`이면 새 기록을 기다리는 중, 아니면 못 받은 거예요."""
+    when = ""
+    if last_at is not None:
+        when = f" (마지막 경기 {last_at.astimezone(_KST).strftime('%m/%d %H:%M')})"
+    if waiting:
+        return (f"📦 **저장된 기록**이에요{when}.\n"
+                "-# 최신 경기를 불러오는 중이에요. 오면 이 메시지가 바뀌어요.")
+    return (f"📦 **저장된 기록**이에요{when}.\n"
+            "-# 지금 전적 서버(HenrikDev)가 응답하지 않아서, 그 뒤에 한 경기는 빠졌을 수 있어요.")
 
-            stats = comp_stats
-            used_fallback = False
 
-            # 경쟁전 자체가 적은 "저활동 계정"이면, 목표치를 낮춰서(최소 LOW_ACTIVITY_TARGET) 일반전 반영량을 줄여요.
-            effective_target = match_count
-            if comp_count < LOW_ACTIVITY_TARGET:
-                effective_target = min(match_count, LOW_ACTIVITY_TARGET)
+def _tier_from_matches(matches: list, name: str, tag: str) -> dict:
+    """랭크 정보를 저장해 둔 적이 없을 때, 가장 최근 경쟁전에서 **그 판 티어**를 꺼내요(RR은 몰라요)."""
+    for match in matches:
+        for p in ((match.get("players") or {}).get("all_players") or []):
+            if (p.get("name", "").lower() == name.lower() and p.get("tag", "").lower() == tag.lower()
+                    and p.get("currenttier")):
+                return {"current": {"tier": {"id": p.get("currenttier"),
+                                             "name": p.get("currenttier_patched")}, "rr": None}}
+    return {}
 
-            # 경쟁전만으로 목표 경기 수를 못 채우면, 이미 받아둔 일반전 중 부족한 만큼만 합쳐요.
-            if comp_count < effective_target:
-                remaining = effective_target - comp_count
-                combined_matches = comp_matches + normal_matches[:remaining]
-                combined_stats = aggregate_match_stats(combined_matches, 닉네임, 태그, tier_id=tier_id, rr=rr)
-                if combined_stats is not None and combined_stats["matches_counted"] > comp_count:
-                    stats = combined_stats
-                    used_fallback = True
 
-        if stats is None:
-            embed = discord.Embed(
-                title=f"🎮 [{닉네임}#{태그}] 님의 발로란트 {'일반전 ' if unrated_only else ''}전적 리포트",
-                description=(
-                    f"🏆 현재 티어: **{tier_name}**" + (f" ({rr} RR)" if rr is not None else "") + "\n\n"
-                    + (
-                        "최근 **일반전** 기록을 찾지 못했어요. (일반전을 안 했거나 기록이 비공개일 수 있어요)"
-                        if unrated_only else
-                        "최근 경기 기록을 찾지 못했어요. (경기 기록이 없거나 비공개일 수 있어요)"
-                    )
-                ),
-                color=0xFF4655,
-            )
-            if tier_id is not None and tier_id in self.tier_icons:
-                embed.set_thumbnail(url=self.tier_icons[tier_id])
-            if role_sync_note:
-                embed.add_field(name="티어 역할", value=role_sync_note, inline=False)
-            embed.set_footer(text="출처: HenrikDev API (비공식)")
-            await reply(embed=embed)
-            # 경기 기록이 없어도 티어는 조회됐어요 — 조회 자체는 성공이라 미션은 인정해요.
-            return True
-
-        # "상위 %" 계산용으로 이번 조회 결과를 저장해둬요.
-        # 🎮 일반전만 본 기록은 안 넣어요 — 표본은 닉네임당 한 줄이라, 넣으면 그 사람의
-        #    기록이 일반전 숫자로 덮어써지고 남들의 상위 %까지 틀어져요.
-        if not unrated_only:
-            record_stats(f"{닉네임}#{태그}", stats["kd"], stats["agwi_score"])
-
-        # 주간 악귀력(프로필 카드 · 주간 랭킹용) 스냅샷이에요.
-        #
-        # **본인 계정을 조회했을 때만** 적어요. 남의 계정을 대신 조회한 걸 그 사람 기록으로
-        # 넣으면 안 되고, 조회한 사람 기록으로 넣으면 더더욱 안 되니까요.
-        # 같은 주에 여러 번 돌리면 가장 높은 점수만 남아요(agwi_weekly_store 설명 참고).
-        # 🎮 그래서 일반전만 본 기록은 안 넣어요. "가장 높은 점수만 남는다"와 겹치면
-        #    일반전으로 점수를 끌어올려 주간 랭킹에 올리는 길이 생겨요.
-        if is_self_query and not unrated_only:
-            await agwi_weekly_store.record(
-                interaction.user.id,
-                stats["agwi_score"],
-                stats["agwi_grade"],
-                f"{닉네임}#{태그}",
-                # 프로필 카드에 그대로 찍을 간략 전적이에요. 카드는 HenrikDev를 한 번도
-                # 부르지 않으니(분당 30회를 서버 전체가 나눠 씀), 여기서 손에 들어온 값을
-                # 같이 적어두는 게 유일한 통로예요.
-                stats={
-                    "kd": round(stats["kd"], 2),
-                    "winRate": round(stats["win_rate"], 1),
-                    "hs": round(stats["hs_percent"], 1),
-                    "matches": stats["matches_counted"],
-                    # 🎴 2026-11-24 프로필 카드 '발로란트 전적' 칸용 — 이미 계산된 값만 더 적어요.
-                    "wins": stats.get("wins", 0),
-                    "losses": max(0, stats["matches_counted"] - stats.get("wins", 0)),
-                    "adr": round(stats.get("adr") or 0, 1),
-                    "acs": round(stats.get("acs") or 0),
-                    "tierId": stats.get("tier_id"),
-                    "agents": [name for name, _ in (stats.get("agents_ranked") or [])][:3],
-                    "recent": [bool(won) for won, _ in (stats.get("recent") or [])][:10],
-                },
-            )
-
-        # ---- 포지션 역할 자동 동기화 ----
-        # 티어 역할과 동일하게, 등록된 본인 계정을 조회한 경우에만 적용돼요.
-        # 🎮 일반전만 볼 땐 건드리지 않아요. 경쟁전과 일반전에서 고르는 요원이 다른 사람은
-        #    모드를 바꿔 조회할 때마다 역할이 왔다 갔다 하게 돼요.
-        position_sync_note = None
-        top_position = stats.get("top_position")
-
-        if is_self_query and member is not None and top_position is not None and not unrated_only:
-            try:
-                pos_result = await sync_position_role(member, top_position)
-                if pos_result["status"] == "new":
-                    position_sync_note = f"🎯 포지션 역할을 **{pos_result['role'].name}**(으)로 새로 부여했어요."
-                elif pos_result["status"] == "updated":
-                    position_sync_note = (
-                        f"🔀 포지션 역할을 **{pos_result['previous']} → {pos_result['role'].name}**(으)로 갱신했어요."
-                    )
-            except discord.Forbidden:
-                position_sync_note = "⚠️ 봇에게 역할 관리 권한이 없어서 포지션 역할을 갱신하지 못했어요."
-
-        # 📊 전적 카드 그림(2026-11-23). 그리면 글은 안내만 남기고, 못 그리면 예전 글 리포트 그대로.
-        card = await stat_art.report_card(
-            report_card_data(닉네임, 태그, tier_name, rr, tier_id, stats, comp_count, used_fallback, mode))
-        embed = build_summary_embed(
-            닉네임, 태그, tier_name, rr, stats, comp_count, used_fallback, effective_target, mode=mode,
-            compact=card is not None,
+async def _edit_report(message, report: dict) -> bool:
+    """먼저 보낸 메시지를 새 리포트로 바꿔요. 못 바꾸면 False(부르는 쪽이 새로 보내요)."""
+    if message is None:
+        return False
+    file = report.get("file")
+    try:
+        await message.edit(
+            embed=report["embed"],
+            view=report.get("view"),
+            # 🚨 그림을 **갈아 끼워요**. 안 넘기면 저장된 기록 그림이 그대로 남아요.
+            attachments=[file] if file is not None else [],
         )
-        card_kw = {}
-        if card is not None:
-            card_kw["file"] = discord.File(io.BytesIO(card), filename=REPORT_CARD_FILE)
-            embed.set_image(url=f"attachment://{REPORT_CARD_FILE}")
-        elif tier_id is not None and tier_id in self.tier_icons:
-            embed.set_thumbnail(url=self.tier_icons[tier_id])
-
-        # 🎯 AI 한 줄 평 (2026-10-18). 숫자를 "뭘 고치면 되는지"로 바꿔줘요.
-        #
-        # 🚨 **실패해도 전적은 그대로 나가야 해요.** `coach()`는 키가 없든 크레딧이
-        #    떨어졌든 **None을 줄 뿐 예외를 안 올려요**(`utils/ai.py` 참고). 그래서
-        #    여기선 if 하나면 충분하고, try로 감쌀 필요가 없어요.
-        # 💰 전적이 그대로면 캐시가 받아서 호출이 안 일어나요(연타해도 한 번만 과금).
-        coach_note = await valorant_coach.coach(stats, tier_name)
-        if coach_note:
-            embed.add_field(name="🎯 한 줄 평", value=coach_note, inline=False)
-        if role_sync_note:
-            embed.add_field(name="티어 역할", value=role_sync_note, inline=False)
-        if position_sync_note:
-            embed.add_field(name="포지션 역할", value=position_sync_note, inline=False)
-        view = RankDetailView(닉네임, 태그, stats, comp_count, used_fallback, mode=mode)
-        await reply(embed=embed, view=view, **card_kw)
         return True
+    except discord.HTTPException:
+        log.warning("📦 저장된 기록 메시지를 새 기록으로 못 바꿨어요", exc_info=True)
+        return False
 
 
 async def setup(bot: commands.Bot):
