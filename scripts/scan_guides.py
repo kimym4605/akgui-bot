@@ -313,12 +313,6 @@ def _asserts() -> list:
             lambda: (ts.TITLE_PLANS[10], ts.TITLE_PRICE))
     except Exception:                                  # noqa: BLE001
         pass
-    try:
-        from utils import card_market as cm
-        add("거래장터", "가격 범위", r"\*\*(\d+)~(\d+)코인\*\*",
-            lambda: (cm.MIN_PRICE, cm.MAX_PRICE))
-    except Exception:                                  # noqa: BLE001
-        pass
     return out
 
 
@@ -336,7 +330,6 @@ UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(코인|장|종|회|분|초|%|마리|�
 SCOPES = {
     "뽑기방": ["card_store", "card_data"],
     "도감": ["card_store", "card_data"],
-    "거래장터": ["card_market", "card_store", "card_data"],
     "낚시터": ["fish_data", "fishing_store"],
     "도박장": ["casino_store"],
     "미션-내용": ["mission_store"],

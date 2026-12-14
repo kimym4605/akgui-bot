@@ -18,7 +18,7 @@ import discord
 from discord.ext import commands
 
 TARGET_COGS = ["attendance", "achievement", "team", "rank", "betting", "mission", "coin",
-               "card_gacha", "card_market", "fishing", "assistant", "ops_report", "weekly_mvp", "suggestion", "voice_rank", "events", "attend_remind", "fishing_contest",
+               "card_gacha", "fishing", "assistant", "ops_report", "weekly_mvp", "suggestion", "voice_rank", "events", "attend_remind", "fishing_contest",
                # 🚨 2026-10-27까지 **여기 빠져 있었어요.** `bot.py`에는 올라가 있는데
                #    이 관문만 안 보고 있었어요(🪙 상설 패널을 붙이다 드러났어요).
                "akgui_shop",
@@ -52,7 +52,7 @@ TARGET_COGS = ["attendance", "achievement", "team", "rank", "betting", "mission"
                # ✅ 2026-12-09 신설. 🖱️ 사람 우클릭 메뉴 5개 (아래 '우클릭 메뉴' 검사)
                "context_menus"]
 NEW_COMMANDS = {"프로필", "업적", "내전전적", "주간랭킹", "내전시즌", "팀짜기", "팀보기",
-                "카드뽑기", "도감", "카드확률", "카드거래", "거래함", "낚시", "어항", "낚시도감", "물고기판매", "낚시왕",
+                "카드뽑기", "도감", "카드확률", "낚시", "어항", "낚시도감", "물고기판매", "낚시왕",
                 "낚시확률", "도움", "서버리포트", "주간mvp", "배너갱신","건의", "건의처리", "건의목록", "음성레벨", "음성랭킹", "일정", "일정목록", "낚시대회",
                 "카드합성",
                 # 🧭 2026-11-26: 상점·낚시·카드·방·발로들·공동목표·정모 패널 7개를 `/패널 종류:` 하나로
