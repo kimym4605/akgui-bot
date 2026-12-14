@@ -26,6 +26,7 @@ import copy
 import json
 import os
 import sys
+import types
 from datetime import datetime, timezone
 
 BOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -444,6 +445,52 @@ check("🤝 함께한 사람 칸", (_fields.get("🤝 함께한 사람") or "").
 check("📈 랭크 흐름: 최근 3판 RR 합 +21", "최근 3판 RR **+21**" in (_fields.get("📈 랭크 흐름") or ""), _fields)
 
 
+print(" 🎯 AI 피드백 버튼")
+
+
+class _Resp:
+    def __init__(self, log):
+        self.log = log
+
+    async def send_message(self, *a, **k):
+        self.log.append(("msg", a, k))
+
+    async def defer(self, **k):
+        self.log.append(("defer", k))
+
+
+class _Follow:
+    def __init__(self, log):
+        self.log = log
+
+    async def send(self, *a, **k):
+        self.log.append(("follow", a, k))
+
+
+def click(view, coach_reply):
+    log, calls = [], []
+    rank_cog.valorant_coach.coach = _mk_async(lambda stats, tier: calls.append(tier) or coach_reply)
+    inter = types.SimpleNamespace(response=_Resp(log), followup=_Follow(log))
+    btn = next(c for c in view.children if "AI 피드백" in (c.label or ""))
+    asyncio.run(btn.callback(inter))
+    return log, calls
+
+
+_view = a.sent[0].kwargs["view"]
+check("버튼 두 개: AI 피드백 · 자세히 보기", {c.label for c in _view.children} == {"📊 자세히 보기", "🎯 AI 피드백"},
+      [c.label for c in _view.children])
+_log, _calls = click(_view, "에임보다 포지션을 먼저 잡아요.")
+check("누르면 그때 AI를 부른다 (티어 이름 넘김)", _calls == ["Gold 1"], _calls)
+check("생각 중 표시 후 누른 사람에게만", _log[0] == ("defer", {"ephemeral": True, "thinking": True})
+      and _log[1][0] == "follow" and _log[1][2].get("ephemeral") is True, _log)
+check("피드백 글이 임베드로", "포지션" in (_log[1][2]["embed"].description or ""), _log[1])
+_log, _calls = click(_view, None)
+check("AI가 실패하면 다시 눌러 달라는 안내", "다시 눌러" in _log[-1][1][0], _log)
+_small = rank_cog.RankDetailView("A", "B", {"matches_counted": 2}, 2, False, tier_name="Gold 1")
+_log, _calls = click(_small, "x")
+check("3판 미만이면 AI를 안 부른다", _calls == [] and _log[0][0] == "msg", (_log, _calls))
+
+
 print(" 📈 랭크 흐름 글")
 _pk = {"tier": {"id": 21, "name": "Ascendant 1"}, "rr": 0, "season": {"short": "e11a6"}}
 t = rank_cog.rank_trend_text(_pk, [{"change": c} for c in (18, -17, 0, -19)])
@@ -454,8 +501,9 @@ check("2판뿐이면 RR 줄은 빼고 최고 티어만", rank_cog.rank_trend_tex
 check("배치 전(티어 0)·아무것도 없으면 None", rank_cog.rank_trend_text({"tier": {"id": 0, "name": "Unrated"}}, []) is None
       and rank_cog.rank_trend_text(None, None) is None)
 check("출처는 HenrikDev", "HenrikDev API" in footer(a.sent[0].kwargs), footer(a.sent[0].kwargs))
-check("역할·표본·악귀력·AI 평 한 번씩", (len(a.tier), len(a.sample), len(a.weekly), len(a.position), len(a.coach))
-      == (1, 1, 1, 1, 1), (a.tier, a.sample, a.weekly, a.position, a.coach))
+check("역할·표본·악귀력 한 번씩 · 🎯 AI 평은 버튼 누를 때만(0번)",
+      (len(a.tier), len(a.sample), len(a.weekly), len(a.position), len(a.coach))
+      == (1, 1, 1, 1, 0), (a.tier, a.sample, a.weekly, a.position, a.coach))
 check("성공(True)", a.result is True)
 check("시간 기록: served=fresh", a.timing and a.timing["served"] == "fresh" and a.timing["outcome"] == "ok", a.timing)
 
@@ -478,7 +526,7 @@ if first.edits:
           embed_desc(ed)[:200])
     check("그림을 갈아 끼운다(attachments 넘김)", "attachments" in ed, sorted(ed))
 check("🚨 역할·표본·악귀력·AI 평은 새 기록으로 한 번씩만",
-      (len(b.tier), len(b.sample), len(b.weekly), len(b.position), len(b.coach)) == (1, 1, 1, 1, 1),
+      (len(b.tier), len(b.sample), len(b.weekly), len(b.position), len(b.coach)) == (1, 1, 1, 1, 0),
       (b.tier, b.sample, b.weekly, b.position, b.coach))
 check("🚨 악귀력에 들어간 건 새 기록 숫자", b.weekly and b.weekly[0]["kd"] == 2.0, b.weekly)
 check("시간 기록: served=stored+fresh, 첫 화면이 더 빠름",

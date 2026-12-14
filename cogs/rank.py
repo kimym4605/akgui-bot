@@ -532,11 +532,11 @@ def build_detail_embed(
 
 
 class RankDetailView(discord.ui.View):
-    """'자세히 보기' 버튼 하나를 가진 뷰예요. 누른 사람에게만(ephemeral) 상세 수치를 보여줘요."""
+    """'자세히 보기'·'AI 피드백' 버튼. 둘 다 누른 사람에게만(ephemeral) 보여줘요."""
 
     def __init__(
         self, 닉네임: str, 태그: str, stats: dict, comp_count: int, used_fallback: bool,
-        mode: str = MODE_AUTO,
+        mode: str = MODE_AUTO, tier_name: str = "정보 없음",
     ):
         super().__init__(timeout=300)
         self.닉네임 = 닉네임
@@ -545,6 +545,25 @@ class RankDetailView(discord.ui.View):
         self.comp_count = comp_count
         self.used_fallback = used_fallback
         self.mode = mode
+        self.tier_name = tier_name
+
+    # 🎯 AI 피드백(2026-12-14 사용자 요청 "누르면 그때 나오게"). 전엔 `/전적`마다 한 줄 평을 만들어
+    #    붙였어요 — 안 읽는 사람 몫까지 매번 AI를 불렀어요. 이제 누른 사람에게만 만들어 보여줘요.
+    #    같은 전적이면 `valorant_coach`의 캐시가 받아서 여러 번 눌러도 한 번만 과금돼요.
+    @discord.ui.button(label="🎯 AI 피드백", style=discord.ButtonStyle.primary)
+    async def show_coach(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if (self.stats.get("matches_counted") or 0) < 3:
+            await interaction.response.send_message(
+                "경기가 3판보다 적으면 피드백을 만들지 않아요. (운을 실력으로 읽게 돼요)", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        note = await valorant_coach.coach(self.stats, self.tier_name)
+        if not note:
+            await interaction.followup.send("지금은 피드백을 만들 수 없어요. 잠시 뒤에 다시 눌러 주세요.", ephemeral=True)
+            return
+        embed = discord.Embed(title=f"🎯 {self.닉네임}#{self.태그} AI 피드백", description=note, color=0xFF4655)
+        embed.set_footer(text=f"최근 {self.stats.get('matches_counted')}경기 숫자로 만든 조언이에요 · AI라 틀릴 수 있어요")
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     @discord.ui.button(label="📊 자세히 보기", style=discord.ButtonStyle.secondary)
     async def show_detail(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -878,10 +897,7 @@ class Rank(commands.Cog):
         #    여기선 if 하나면 충분하고, try로 감쌀 필요가 없어요.
         # 💰 전적이 그대로면 캐시가 받아서 호출이 안 일어나요(연타해도 한 번만 과금).
         # 📦 저장된 기록엔 안 붙여요 — 곧 새 기록으로 바뀌는 화면이라, 붙이면 한 번 조회에 두 번 과금돼요.
-        if fresh:
-            coach_note = await valorant_coach.coach(stats, tier_name)
-            if coach_note:
-                embed.add_field(name="🎯 한 줄 평", value=coach_note, inline=False)
+        # → 2026-12-14부터 🎯 'AI 피드백' 버튼으로 옮겼어요(`RankDetailView.show_coach`). 누를 때만 만들어요.
 
         # 🎬 플레이 스타일(2026-12-14): 위 집계에 쓴 **같은 경기들**의 킬·라운드 기록으로 첫 교전 승률·
         #    클러치·멀티킬·주력 무기를 보여줘요. HenrikDev에서 방금 받은 경기엔 킬 기록이 들어 있고,
@@ -924,7 +940,7 @@ class Rank(commands.Cog):
         if position_sync_note:
             embed.add_field(name="포지션 역할", value=position_sync_note, inline=False)
         out["embed"] = embed
-        out["view"] = RankDetailView(닉네임, 태그, stats, comp_count, used_fallback, mode=mode)
+        out["view"] = RankDetailView(닉네임, 태그, stats, comp_count, used_fallback, mode=mode, tier_name=tier_name)
         return out
 
     async def send_rank_report(
