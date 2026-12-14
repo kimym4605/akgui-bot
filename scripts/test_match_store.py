@@ -477,8 +477,13 @@ def click(view, coach_reply):
 
 
 _view = a.sent[0].kwargs["view"]
-check("버튼 두 개: AI 피드백 · 자세히 보기", {c.label for c in _view.children} == {"📊 자세히 보기", "🎯 AI 피드백"},
-      [c.label for c in _view.children])
+_buttons = [c for c in _view.children if isinstance(c, discord.ui.Button)]
+check("버튼 두 개: AI 피드백 · 자세히 보기", {c.label for c in _buttons} == {"📊 자세히 보기", "🎯 AI 피드백"},
+      [c.label for c in _buttons])
+_selects = [c for c in _view.children if isinstance(c, discord.ui.Select)]
+check("📊 더 보기 드롭다운 (2026-12-14): 시간대·천적·스킬·히트맵·매너",
+      len(_selects) == 1 and [o.value for o in _selects[0].options] == ["hours", "rivals", "skills", "heatmap", "manner"],
+      [o.value for s in _selects for o in s.options])
 _log, _calls = click(_view, "에임보다 포지션을 먼저 잡아요.")
 check("누르면 그때 AI를 부른다 (티어 이름 넘김)", _calls == ["Gold 1"], _calls)
 check("생각 중 표시 후 누른 사람에게만", _log[0] == ("defer", {"ephemeral": True, "thinking": True})

@@ -159,11 +159,21 @@ def detail_blob(match: dict) -> bytes:
                 ev.pop("player_locations_on_plant", None)
                 ev.pop("player_locations_on_defuse", None)
         rounds.append(r)
-    kills = [
-        {k: v for k, v in kill.items()
-         if k != "player_locations_on_kill" and k != "assets" and not k.endswith("_assets")}
-        for kill in (match.get("kills") or []) if isinstance(kill, dict)
-    ]
+    kills = []
+    for kill in match.get("kills") or []:
+        if not isinstance(kill, dict):
+            continue
+        slim = {k: v for k, v in kill.items()
+                if k != "player_locations_on_kill" and k != "assets" and not k.endswith("_assets")}
+        # 🗺️ 2026-12-14: 전원 위치(`player_locations_on_kill`)는 크니까 버리되 **킬러 자리 하나만** 남겨요 —
+        #    경기 알림 '이 판 자세히 보기'가 "어디서 킬했는지"를 그려요(`utils/match_map.py`).
+        for p in kill.get("player_locations_on_kill") or []:
+            if isinstance(p, dict) and p.get("player_puuid") == kill.get("killer_puuid"):
+                loc = p.get("location") or {}
+                if isinstance(loc.get("x"), (int, float)) and isinstance(loc.get("y"), (int, float)):
+                    slim["killer_location"] = {"x": loc["x"], "y": loc["y"]}
+                break
+        kills.append(slim)
     raw = json.dumps({"rounds": rounds, "kills": kills}, ensure_ascii=False, separators=(",", ":"))
     return zlib.compress(raw.encode("utf-8"), 6)
 

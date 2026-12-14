@@ -367,6 +367,15 @@ async def post_new_matches(
             kw["file"] = discord.File(io.BytesIO(png), filename=CARD_FILE)
         elif highlight:
             embed.description = f"{embed.description}\n{highlight}" if embed.description else highlight
+        # 🗺️ '이 판 자세히 보기' 버튼(2026-12-14) — 어디서 킬하고 죽었는지 미니맵에(`cogs/match_map.py`).
+        #    버튼을 못 만들면 카드만 나가요.
+        try:
+            from cogs.match_map import map_view
+            view = map_view((match.get("metadata") or {}).get("matchid"), user_id)
+            if view is not None:
+                kw["view"] = view
+        except Exception:                                # noqa: BLE001
+            log.warning("🗺️ 자세히 보기 버튼을 못 붙였어요", exc_info=True)
         try:
             # 🔕 무음(@silent)으로 보내요(2026-12-07 "끝날 때마다 울려서 시끄럽다").
             #    채널엔 그대로 올라오고 안 읽음 표시도 생기지만, 소리·푸시 알림은 안 가요.

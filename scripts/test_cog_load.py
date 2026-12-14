@@ -18,7 +18,7 @@ import discord
 from discord.ext import commands
 
 TARGET_COGS = ["attendance", "achievement", "team", "rank", "betting", "mission", "coin",
-               "card_gacha", "fishing", "assistant", "ops_report", "weekly_mvp", "weapon_titles", "suggestion", "voice_rank", "events", "attend_remind", "fishing_contest",
+               "card_gacha", "fishing", "assistant", "ops_report", "weekly_mvp", "weapon_titles", "match_map", "suggestion", "voice_rank", "events", "attend_remind", "fishing_contest",
                # 🚨 2026-10-27까지 **여기 빠져 있었어요.** `bot.py`에는 올라가 있는데
                #    이 관문만 안 보고 있었어요(🪙 상설 패널을 붙이다 드러났어요).
                "akgui_shop",
