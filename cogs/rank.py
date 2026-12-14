@@ -13,7 +13,7 @@ import aiohttp
 
 from utils import (
     agwi_weekly_store, duo_stats, henrik_api, match_highlights, match_store, rank_timing_store, riot_account_store, stat_art, valorant_coach,
-    map_stats, weapon_titles,
+    death_heatmap, map_stats, stat_extras, valorant_maps, weapon_titles,
 )
 from utils.channel_check import restrict_to_channel
 from utils.rank_stats_store import get_kd_percentile, get_sample_size, record_stats
@@ -573,6 +573,105 @@ class RankDetailView(discord.ui.View):
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
+    # 📊 더 보기(2026-12-14 "나머지 기능들도 전부"): 저장된 30일 경기로 만드는 추가 통계(`utils/stat_extras.py`,
+    #    `utils/death_heatmap.py`). 전부 누른 사람에게만 보이고 HenrikDev 호출 0회. 🙊 매너는 **계정 주인만**.
+    @discord.ui.select(placeholder="📊 더 보기 — 시간대 · 천적 · 스킬 · 히트맵 · 매너", options=[
+        discord.SelectOption(label="시간대별 승률", value="hours", emoji="⏰", description="새벽·오전·오후·저녁 중 언제 잘하나"),
+        discord.SelectOption(label="천적·먹잇감", value="rivals", emoji="⚔️", description="여러 판 만난 상대 중 가장 많이 잡고 잡힌 사람"),
+        discord.SelectOption(label="스킬 사용", value="skills", emoji="✨", description="라운드당 스킬·궁을 같은 요원 평균과 비교"),
+        discord.SelectOption(label="데스 히트맵", value="heatmap", emoji="🗺️", description="맵에서 자주 죽는 위치"),
+        discord.SelectOption(label="매너 기록 (본인만)", value="manner", emoji="🙊", description="팀킬·아군 피해·AFK — 계정 주인만 볼 수 있어요"),
+    ], row=1)
+    async def more(self, interaction: discord.Interaction, select: discord.ui.Select):
+        choice = select.values[0]
+        unrated = self.mode == MODE_UNRATED
+        mode_label = "일반전" if unrated else "경쟁전"
+        if choice == "manner":
+            acc = riot_account_store.get_account(interaction.user.id)
+            if not acc or match_store.riot_key(*acc) != match_store.riot_key(self.닉네임, self.태그):
+                await interaction.response.send_message(
+                    "🙊 매너 기록은 **이 라이엇 계정을 등록한 본인만** 볼 수 있어요.", ephemeral=True)
+                return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        rid = f"{self.닉네임}#{self.태그}"
+        try:
+            if choice == "heatmap":
+                await self._send_heatmap(interaction, unrated)
+                return
+            matches = await stat_extras.load(self.닉네임, self.태그, unrated_only=unrated,
+                                             details=choice in ("rivals", "manner"))
+            if choice == "hours":
+                title, body = "⏰ 시간대별 승률", stat_extras.hour_text(stat_extras.hour_rows(matches, self.닉네임, self.태그))
+            elif choice == "rivals":
+                title, body = "⚔️ 천적·먹잇감", stat_extras.rivals_text(stat_extras.rivals(matches, self.닉네임, self.태그))
+            elif choice == "skills":
+                title, body = "✨ 스킬 사용", stat_extras.skill_text(
+                    stat_extras.skill_rows(matches, self.닉네임, self.태그), await stat_extras.agent_baseline())
+            else:
+                title, body = "🙊 매너 기록 (나만 보여요)", stat_extras.manner_text(
+                    stat_extras.manner(matches, self.닉네임, self.태그))
+        except Exception:  # noqa: BLE001
+            log.warning("📊 더 보기 실패 (%s, %s)", rid, choice, exc_info=True)
+            await interaction.followup.send("지금은 불러올 수 없어요. 잠시 뒤에 다시 해 주세요.", ephemeral=True)
+            return
+        if not body:
+            await interaction.followup.send(
+                f"아직 보여줄 만큼 저장된 {mode_label}이 없어요. 경기를 더 하면 채워져요! (최근 30일 기준)", ephemeral=True)
+            return
+        embed = discord.Embed(title=f"{title} · {rid}", description=body, color=0x5865F2)
+        embed.set_footer(text=f"최근 30일 {mode_label} {len(matches)}판 (봇에 저장된 경기)")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    async def _send_heatmap(self, interaction: discord.Interaction, unrated: bool, map_key: str | None = None):
+        matches = await stat_extras.load(self.닉네임, self.태그, unrated_only=unrated, details=True)
+        by_map = {k: v for k, v in death_heatmap.deaths_by_map(matches, self.닉네임, self.태그).items()
+                  if len(v) >= death_heatmap.MIN_DEATHS}
+        if not by_map:
+            await interaction.followup.send(
+                f"한 맵에서 {death_heatmap.MIN_DEATHS}번 넘게 죽은 기록이 아직 없어요. 경기를 더 하면 채워져요!",
+                ephemeral=True)
+            return
+        order = sorted(by_map, key=lambda k: len(by_map[k]), reverse=True)
+        key = map_key if map_key in by_map else order[0]
+        rid = f"{self.닉네임}#{self.태그}"
+        async with aiohttp.ClientSession() as session:
+            made = await death_heatmap.make(session, key, by_map[key], rid)
+        if made is None:
+            await interaction.followup.send("이 맵은 아직 미니맵 그림이 없어요.", ephemeral=True)
+            return
+        png, spots = made
+        embed = discord.Embed(title=f"🗺️ 데스 히트맵 · {rid}", color=0xFF4655)
+        if spots:
+            embed.description = "가장 많이 죽은 곳: " + " · ".join(f"**{n}** {c}번" for n, c in spots)
+        embed.set_image(url="attachment://heatmap.png")
+        embed.set_footer(text="빨갈수록 자주 죽은 곳 · 최근 30일 저장된 경기")
+        view = None
+        if len(order) > 1:
+            view = HeatmapMapView(self, unrated, [(k, len(by_map[k])) for k in order[:25]])
+        await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(png), filename="heatmap.png"),
+                                        view=view or discord.utils.MISSING, ephemeral=True)
+
+
+class HeatmapMapView(discord.ui.View):
+    """🗺️ 다른 맵 히트맵 고르기 (누른 사람에게만 보이는 메시지에 붙어요)."""
+
+    def __init__(self, parent: "RankDetailView", unrated: bool, maps: list[tuple[str, int]]):
+        super().__init__(timeout=300)
+        self.parent, self.unrated = parent, unrated
+        select = discord.ui.Select(placeholder="다른 맵 보기", options=[
+            discord.SelectOption(label=f"{valorant_maps.to_korean(k.title()) or k} ({n}번 죽음)", value=k)
+            for k, n in maps])
+        select.callback = self._pick
+        self.add_item(select)
+
+    async def _pick(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            await self.parent._send_heatmap(interaction, self.unrated, interaction.data["values"][0])
+        except Exception:  # noqa: BLE001
+            log.warning("🗺️ 히트맵 실패", exc_info=True)
+            await interaction.followup.send("지금은 그릴 수 없어요. 잠시 뒤에 다시 해 주세요.", ephemeral=True)
+
 
 class Rank(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -930,6 +1029,16 @@ class Rank(commands.Cog):
             trend = rank_trend_text(mmr_data.get("peak"), rr_hist)
             if trend:
                 embed.add_field(name="📈 랭크 흐름", value=trend, inline=False)
+
+        # 🎭 요원별 성적(2026-12-14): 저장된 30일 같은 모드 경기로 요원마다 판·승률·K/D(`utils/stat_extras.py`).
+        try:
+            agents_txt = stat_extras.agent_text(stat_extras.agent_rows(
+                await stat_extras.load(닉네임, 태그, unrated_only=unrated_only), 닉네임, 태그))
+        except Exception:  # noqa: BLE001
+            log.warning("🎭 요원별 칸 실패 (%s#%s)", 닉네임, 태그, exc_info=True)
+            agents_txt = None
+        if agents_txt:
+            embed.add_field(name="🎭 요원별 (최근 30일)", value=agents_txt, inline=False)
 
         # 🗺️ 맵·공수(2026-12-14): 저장된 최근 30일 같은 모드 경기로 강한/약한 맵·공격/수비 라운드 승률
         #    (`utils/map_stats.py`). 호출 0회. 실패하면 이 칸만 빠져요.

@@ -52,6 +52,11 @@ NOTIFY_KINDS: dict[str, dict] = {
         "title": "출석 끊기기 전 알림",
         "desc": "연속 출석이 걸려 있는데 그날 아직 안 하셨으면 밤에 한 번 알려드려요.",
     },
+    "lose_streak": {
+        "emoji": "📉",
+        "title": "경쟁전 연패 DM",
+        "desc": "경쟁전을 3연패·5연패하면 잠깐 쉬어 가자고 나에게만 DM으로 알려줘요.",
+    },
     "match_feed": {
         "emoji": "🔔",
         "title": "경기 결과 자동 공개",

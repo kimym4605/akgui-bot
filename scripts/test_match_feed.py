@@ -350,7 +350,8 @@ async def _one(pending_keys, match=None):
         #    지역 자동판별 경로를 타지 않게 해요 — 이 테스트가 보는 건 알림 도달이에요.
         get_region=lambda _uid: "kr",
         set_region=lambda _uid, _r: False)
-    mission_cog.match_feed = types.SimpleNamespace(post_new_matches=_fake_post)  # type: ignore
+    mission_cog.match_feed = types.SimpleNamespace(  # type: ignore
+        post_new_matches=_fake_post, check_lose_streak=lambda *a, **k: asyncio.sleep(0, False))
     mission_cog._extract_player_match_stats = lambda *_a: make_stat()  # type: ignore
     return await cog._check_valorant(USER, pending_keys, None)
 

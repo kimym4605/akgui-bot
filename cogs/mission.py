@@ -527,6 +527,9 @@ class Mission(commands.Cog):
             )
         except Exception:  # noqa: BLE001
             log.warning("🔔 경기 알림 중 오류 (user=%s)", user_id, exc_info=True)
+        # 📉 경쟁전 3·5연패 DM (본인에게만, 2026-12-14). 경기 알림을 꺼 둔 사람도 따로 받아요(설정은 따로).
+        await match_feed.check_lose_streak(
+            self.bot, user_id, matches, lambda m: _extract_player_match_stats(m, name, tag))
 
         if not keys:
             return None  # 알림만 올리러 들어온 경우예요 (미션은 다 깼거나 배정이 없어요)

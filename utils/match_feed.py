@@ -222,6 +222,55 @@ def _recent_enough(match: dict) -> bool:
     return (time.time() - float(started)) <= FEED_MAX_AGE_HOURS * 3600
 
 
+# ---------------------------------------------------------------------------
+# 📉 경쟁전 연패 DM (2026-12-14) — 공개 채널 말고 **본인에게만**. 놀림이 되면 안 돼서 DM이에요.
+# ---------------------------------------------------------------------------
+STREAK_NOTIFY_AT = (3, 5)
+STREAK_NOTIFY_KEY = "lose_streak"
+STREAK_FRESH_SECONDS = 2 * 3600      # 가장 최근 경쟁전이 이보다 오래됐으면 안 보내요(재시작 뒤 중복 방지)
+_streak_notified: dict[int, str] = {}   # 디스코드 ID → 마지막으로 DM 보낸 경기 ID
+
+
+def lose_streak(matches: list[dict], stats_of) -> tuple[int, dict | None]:
+    """(최근 경쟁전 연패 수, 가장 최근 경쟁전). 이긴 판에서 멈춰요."""
+    comp = [m for m in matches if _is_competitive(m)]
+    comp.sort(key=lambda m: float((m.get("metadata") or {}).get("game_start") or 0), reverse=True)
+    n = 0
+    for m in comp:
+        stat = stats_of(m)
+        if stat is None:
+            continue
+        if stat.get("won"):
+            break
+        n += 1
+    return n, (comp[0] if comp else None)
+
+
+async def check_lose_streak(bot, user_id: int, matches: list[dict], stats_of) -> bool:
+    """3연패·5연패가 된 **그 판**이 방금 끝났으면 DM 한 번. 보냈으면 True. 조용히 실패해요."""
+    try:
+        n, newest = lose_streak(matches, stats_of)
+        if n not in STREAK_NOTIFY_AT or newest is None:
+            return False
+        meta = newest.get("metadata") or {}
+        mid = meta.get("matchid")
+        started = float(meta.get("game_start") or 0)
+        if not mid or _streak_notified.get(user_id) == mid or time.time() - started > STREAK_FRESH_SECONDS:
+            return False
+        if not await notify_prefs.is_enabled(user_id, STREAK_NOTIFY_KEY):
+            return False
+        _streak_notified[user_id] = mid
+        user = bot.get_user(user_id) or await bot.fetch_user(user_id)
+        tip = ("잠깐 물 한 잔 마시고 쉬었다 하면 다음 판이 더 잘 풀릴 수 있어요!" if n == 3
+               else "오늘은 여기까지 하고 내일 하는 것도 방법이에요. 컨디션도 실력이에요!")
+        await user.send(f"😮‍💨 경쟁전 **{n}연패**예요. {tip}\n-# 이 알림은 `/알림설정`에서 끌 수 있어요 (나에게만 와요)")
+        log.info("📉 연패 DM (user=%s, %d연패)", user_id, n)
+        return True
+    except Exception:  # noqa: BLE001 — DM 막힘(50007) 등. 알림은 덤이에요.
+        log.info("📉 연패 DM 못 보냄 (user=%s)", user_id, exc_info=True)
+        return False
+
+
 async def post_new_matches(
     bot, user_id: int, riot_id: str, matches: list[dict], stats_of, rr_lookup=None
 ) -> int:
