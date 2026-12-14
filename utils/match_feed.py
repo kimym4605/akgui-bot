@@ -49,7 +49,7 @@ import time
 
 import discord
 
-from utils import match_feed_store, notify_prefs, stat_art, valorant_maps
+from utils import match_feed_store, match_highlights, notify_prefs, stat_art, valorant_maps
 from utils.channel_check import get_allowed_channel_id
 
 log = logging.getLogger(__name__)
@@ -274,11 +274,16 @@ async def post_new_matches(
         except Exception:                                # noqa: BLE001
             log.warning("🔔 경기 카드 데이터 실패 - 글로 보내요", exc_info=True)
             png = None
+        # 🎬 하이라이트(2026-12-14): 에이스·멀티킬·1대N 클러치·첫킬. 같은 응답에 든 킬 기록으로
+        #    계산만 해요(호출 0회). 못 만들면 None이라 카드는 그대로 나가요(`utils/match_highlights.py`).
+        highlight = match_highlights.text_for(match, riot_id)
         if png is not None:
-            embed.description = None
+            embed.description = highlight
             embed.clear_fields()
             embed.set_image(url=f"attachment://{CARD_FILE}")
             kw["file"] = discord.File(io.BytesIO(png), filename=CARD_FILE)
+        elif highlight:
+            embed.description = f"{embed.description}\n{highlight}" if embed.description else highlight
         try:
             # 🔕 무음(@silent)으로 보내요(2026-12-07 "끝날 때마다 울려서 시끄럽다").
             #    채널엔 그대로 올라오고 안 읽음 표시도 생기지만, 소리·푸시 알림은 안 가요.
