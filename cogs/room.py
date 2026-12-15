@@ -52,6 +52,11 @@ def _migrate_legacy_stores():
     if migrated:
         log.info(f"🔁 예전 방 시스템에서 {migrated}개 방을 새 통합 시스템으로 옮겼어요.")
 
+# 🔊 2026-12-15 사용자 결정: "방이 너무 많다 — 방만들기 채널을 만들고 만든 방들을 모아 두자".
+#    🔒 랭크방·🥋 폐관수련방·🏆 프리미어방은 **한 카테고리(`🔊 방 만들기`, 옛 `🏆 랭크`)** 에 생겨요.
+#    그래서 셋 다 `RANK_ROOM_CATEGORY_ID`를 봐요(Fly secrets는 그대로 — 그 값이 이 카테고리예요).
+#    ⚔️ 내전방만 `⚔️ 내전` 카테고리(대기방·A/B팀 옆)에 따로 둬요.
+#    (10-31의 "채널마다 나누기"를 뒤집은 결정이에요 — 만들기 버튼도 `#🔊｜방만들기` 한 곳으로 모았어요.)
 ROOM_KINDS: dict[str, dict] = {
     "rank": {
         "label": "랭크방",
@@ -62,13 +67,13 @@ ROOM_KINDS: dict[str, dict] = {
     "practice": {
         "label": "폐관수련방",
         "emoji": "🥋",
-        "category_env_key": "PRACTICE_ROOM_CATEGORY_ID",
+        "category_env_key": "RANK_ROOM_CATEGORY_ID",   # 12/15부터 🔊 방 만들기 (옛 PRACTICE_ROOM_CATEGORY_ID)
         "choice_name": "폐관수련방 (혼자/같이 연습)",
     },
     "premier": {
         "label": "프리미어방",
         "emoji": "🏆",
-        "category_env_key": "PREMIER_ROOM_CATEGORY_ID",
+        "category_env_key": "RANK_ROOM_CATEGORY_ID",   # 12/15부터 🔊 방 만들기 (옛 PREMIER_ROOM_CATEGORY_ID)
         "choice_name": "프리미어방 (발로란트 프리미어)",
     },
     "scrim": {
