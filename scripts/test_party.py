@@ -115,6 +115,16 @@ def view_tests():
         pv = party.PartyPanelView(cog)
         check("패널 버튼 고정 id", [c.custom_id for c in pv.children] == ["akgui:party:new"])
         check("timeout 없음", pv.timeout is None and party.PartyPostView(cog).timeout is None)
+        # 🎯 일반전 패널(2026-12-15): ID가 따로이고, 설정 화면에 일반전이 미리 골라져요
+        cv = party.PartyPanelView(cog, "val_casual")
+        check("일반전 패널 id", [c.custom_id for c in cv.children] == ["akgui:party:new:val_casual"])
+        all_ids = [party.panel_custom_id(p) for p in party.PANEL_PRESETS]
+        check("패널 id 서로 다름", len(set(all_ids)) == len(all_ids), str(all_ids))
+        sv = party.SetupView(cog, 1, "val_casual")
+        picked = [o.value for o in sv.pick_game.options if o.default]
+        check("일반전 미리 골라짐", sv.game == "val_casual" and picked == ["val_casual"], str(picked))
+        check("기본 패널은 안 골라짐", party.SetupView(cog, 1).game is None)
+        check("일반전 패널 제목", "일반전" in party.panel_embed("val_casual").title)
     asyncio.run(inner())
 
 

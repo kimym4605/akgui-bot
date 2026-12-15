@@ -45,6 +45,7 @@ PANELS: dict[str, Panel] = {
     "goal": Panel("🤝 서버 공동 목표", "cogs.server_goal"),
     "tactics": Panel("🗺️ 작전판", "cogs.tactics"),
     "party": Panel("📣 파티 구인", "cogs.party"),
+    "party_casual": Panel("🎯 일반전 파티 구인", "cogs.party"),   # 같은 cog, 일반전이 미리 골라진 판
     "meetup": Panel("🎿 정모 참가 신청 (운영진)", "cogs.meetup"),
 }
 
@@ -88,6 +89,8 @@ class Panels(commands.Cog):
             return
         if 종류.value == "room":
             await cog.panel(interaction, 방종류, 방종류2)
+        elif 종류.value == "party_casual":
+            await cog.panel(interaction, "val_casual")
         else:
             await cog.panel(interaction)
 

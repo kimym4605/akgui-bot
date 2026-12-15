@@ -98,11 +98,32 @@ def post_embed(doc: dict, room: discord.abc.GuildChannel | None = None) -> disco
     return embed
 
 
-def panel_embed() -> discord.Embed:
+# 🎯 채널별 패널 (2026-12-15, #💡기능-추천방 Lie 건의 "일반전 구하는 것도, 구하는 방도 따로")
+# 기능은 이미 있었는데(게임 선택지에 '발로 일반·스파이크') 패널이 #🏆랭크-파티구인에만 있어서
+# 랭크 전용으로 보였어요. → 일반전 채널에 **그 게임이 미리 골라진** 패널을 따로 둬요.
+# 키 = 미리 고를 게임(None = 고르지 않음). 🚨 버튼 custom_id에 키가 들어가요 — 바꾸면 올라간 패널 버튼이 죽어요.
+PANEL_PRESETS: dict[str | None, str] = {
+    None: "📣 파티 구하기",
+    "val_casual": "🎯 일반전 파티 구하기",
+}
+
+
+def panel_custom_id(preset: str | None) -> str:
+    # 기존 패널(랭크 채널)은 예전 ID 그대로 — 이미 올라간 버튼이 살아 있어야 해요.
+    return "akgui:party:new" if preset is None else f"akgui:party:new:{preset}"
+
+
+def panel_embed(preset: str | None = None) -> discord.Embed:
+    if preset is not None:
+        g = GAMES[preset]
+        lead = (f"**{g.emoji} {g.label}** 같이 할 사람을 모아요. 아래 버튼을 누르고 **인원**만 고르면 "
+                "모집 글이 올라가요.\n\n")
+    else:
+        lead = "같이 할 사람을 모아요. 아래 버튼을 누르고 **게임·인원**만 고르면 모집 글이 올라가요.\n\n"
     return discord.Embed(
-        title="📣 파티 구하기",
+        title=PANEL_PRESETS[preset],
         description=(
-            "같이 할 사람을 모아요. 아래 버튼을 누르고 **게임·인원**만 고르면 모집 글이 올라가요.\n\n"
+            lead +
             "🙋 **참가** 버튼으로 자리가 다 차면\n"
             "→ 모집한 사람 이름으로 **음성방이 자동으로 열리고**\n"
             "→ 참가자는 신청 없이 바로 들어갈 수 있어요\n"
@@ -128,13 +149,16 @@ class NoteModal(discord.ui.Modal, title="📣 한마디 넣고 올리기"):
 
 
 class SetupView(discord.ui.View):
-    def __init__(self, cog: "Party", host_id: int):
+    def __init__(self, cog: "Party", host_id: int, preset: str | None = None):
         super().__init__(timeout=300)
         self.cog = cog
         self.host_id = host_id
-        self.game: str | None = None
+        self.game: str | None = preset if preset in GAMES else None
         self.size = DEFAULT_SIZE
         self.done = False
+        if self.game is not None:   # 🎯 일반전 패널: 게임이 미리 골라져 있어요(바꿀 수는 있어요)
+            for o in self.pick_game.options:
+                o.default = o.value == self.game
 
     @discord.ui.select(placeholder="① 무슨 게임?",
                        options=[discord.SelectOption(label=g.label, value=k, emoji=g.emoji)
@@ -188,13 +212,20 @@ class SetupView(discord.ui.View):
 # ---------------------------------------------------------------- 영속 뷰
 
 class PartyPanelView(discord.ui.View):
-    def __init__(self, cog: "Party"):
+    """패널 버튼. `preset`마다 custom_id가 달라서 패널 종류별로 하나씩 `add_view` 해요."""
+
+    def __init__(self, cog: "Party", preset: str | None = None):
         super().__init__(timeout=None)
         self.cog = cog
+        self.preset = preset
+        button = discord.ui.Button(label="파티 구하기",
+                                   emoji=GAMES[preset].emoji if preset else "📣",
+                                   style=discord.ButtonStyle.primary,
+                                   custom_id=panel_custom_id(preset))
+        button.callback = self.new
+        self.add_item(button)
 
-    @discord.ui.button(label="파티 구하기", emoji="📣", style=discord.ButtonStyle.primary,
-                       custom_id="akgui:party:new")
-    async def new(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def new(self, interaction: discord.Interaction):
         # 🚨 DB를 읽기 전에 응답부터 받아둬요(3초 토큰). 그 뒤로는 followup으로.
         if not await ack(interaction, ephemeral=True, thinking=True):
             return
@@ -206,7 +237,7 @@ class PartyPanelView(discord.ui.View):
             return
         await interaction.followup.send(
             "📣 **파티 구하기** — 게임과 인원을 고르고 올려 주세요.",
-            view=SetupView(self.cog, interaction.user.id), ephemeral=True)
+            view=SetupView(self.cog, interaction.user.id, self.preset), ephemeral=True)
 
 
 class PartyPostView(discord.ui.View):
@@ -239,7 +270,8 @@ class Party(commands.Cog):
         self.post_view = PartyPostView(self)
 
     async def cog_load(self):
-        self.bot.add_view(PartyPanelView(self))
+        for preset in PANEL_PRESETS:
+            self.bot.add_view(PartyPanelView(self, preset))
         self.bot.add_view(self.post_view)
         self.expire_loop.start()
 
@@ -247,7 +279,7 @@ class Party(commands.Cog):
         self.expire_loop.cancel()
 
     # 🧭 슬래시 명령어가 아니에요 — `/패널 종류:파티구인`(cogs/panels.py)이 불러요.
-    async def panel(self, interaction: discord.Interaction):
+    async def panel(self, interaction: discord.Interaction, preset: str | None = None):
         if interaction.guild is None or interaction.user.id != interaction.guild.owner_id:
             await interaction.response.send_message("이 명령어는 서버 소유자만 쓸 수 있어요.", ephemeral=True)
             return
@@ -256,10 +288,10 @@ class Party(commands.Cog):
             await interaction.response.send_message("텍스트 채널에서 써주세요.", ephemeral=True)
             return
         await interaction.response.send_message(
-            f"📣 {channel.mention} 에 파티 구하기 패널을 올렸어요.\n"
+            f"📣 {channel.mention} 에 {PANEL_PRESETS[preset]} 패널을 올렸어요.\n"
             "-# 메시지를 **고정(핀)** 해두면 새로 온 사람도 바로 찾아요.", ephemeral=True)
-        await channel.send(embed=panel_embed(), view=PartyPanelView(self))
-        log.info("📣 파티 구인 패널 게시: 채널 %s", channel.id)
+        await channel.send(embed=panel_embed(preset), view=PartyPanelView(self, preset))
+        log.info("📣 파티 구인 패널 게시(%s): 채널 %s", preset or "기본", channel.id)
 
     async def create_post(self, interaction: discord.Interaction, game: str, size: int, note: str):
         channel = interaction.channel
