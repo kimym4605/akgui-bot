@@ -747,6 +747,7 @@ class DynamicRoomEngine:
     async def open_party_room(
         self, guild: discord.Guild, owner: discord.Member, members: list[discord.Member],
         name: str, kind: str = "rank", reason_channel=None,
+        category: discord.CategoryChannel | None = None,
     ) -> tuple[discord.VoiceChannel | None, bool]:
         """📣 파티 구인이 다 찼을 때 **모집한 사람 이름으로** 방을 열어요. (2026-12-05)
 
@@ -772,7 +773,10 @@ class DynamicRoomEngine:
         if existing_id is not None:
             self._cleanup_tracking(existing_id)
 
-        category = self._get_category(guild, kind)
+        # 📣 2026-12-15: 파티 구인이 자기 카테고리(📣 파티 구인)를 가져서, 부르는 쪽이 카테고리를 넘겨요.
+        #    안 넘기면 예전처럼 방 종류(kind)의 카테고리예요.
+        if category is None:
+            category = self._get_category(guild, kind)
         overwrites = build_room_overwrites(guild, owner, category)
         for m in members:
             if m.id == owner.id:

@@ -418,8 +418,11 @@ class Party(commands.Cog):
         host = next((m for m in members if m.id == claimed["host_id"]), None)
         room, created = (None, False)
         if engine is not None and host is not None:
+            # 🔊 방은 **모집 글이 올라온 채널의 카테고리**에 열어요(2026-12-15 📣 파티 구인 카테고리).
+            #    카테고리가 없으면 None → 예전처럼 🏆 랭크 카테고리.
             room, created = await engine.open_party_room(
-                guild, host, members, room_name(claimed["game"], host), reason_channel=message.channel)
+                guild, host, members, room_name(claimed["game"], host), reason_channel=message.channel,
+                category=getattr(message.channel, "category", None))
         if room is None:
             back = await party_store.set_status(doc["_id"], "launching", "open")
             await message.channel.send("⚠️ 음성방을 열지 못했어요. 잠시 뒤 👑 모집한 사람이 🚀 를 다시 눌러 주세요.")

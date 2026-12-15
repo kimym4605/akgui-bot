@@ -165,6 +165,7 @@ class FakeMessage:
     def __init__(self, guild):
         self.guild = guild
         self.channel = self
+        self.category = "CAT_PARTY"   # 모집 글 채널의 카테고리
         self.sent = []
         self.edits = []
 
@@ -183,8 +184,10 @@ class FakeEngine:
         self.calls = 0
         self.ok = ok
 
-    async def open_party_room(self, guild, host, members, name, kind="rank", reason_channel=None):
+    async def open_party_room(self, guild, host, members, name, kind="rank", reason_channel=None,
+                              category=None):
         self.calls += 1
+        self.category = category
         await asyncio.sleep(0.05)
         return (FakeRoom(), True) if self.ok else (None, False)
 
@@ -210,6 +213,7 @@ async def launch_tests():
     check("음성방에 있던 사람은 옮김", host.moved_to is not None and a.moved_to is not None)
     check("음성방에 없던 사람은 멘션", msg.sent and "들어와 주세요: <@1003>" in msg.sent[0], str(msg.sent))
     check("완료 글은 버튼 없음", msg.edits and msg.edits[-1].get("view") is None)
+    check("방은 모집 글 채널의 카테고리에", eng.category == "CAT_PARTY", str(eng.category))
 
     print("[8] 방 열기 실패")
     eng2 = FakeEngine(ok=False)
