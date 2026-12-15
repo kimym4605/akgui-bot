@@ -39,6 +39,7 @@ import discord
 from discord.ext import commands, tasks
 
 from utils import sleep_room_store
+from utils.interaction_ack import ack
 from utils.mission_store import is_sleep_room
 
 log = logging.getLogger(__name__)
@@ -84,10 +85,16 @@ class StillHereButton(discord.ui.DynamicItem[discord.ui.Button], template=r"akgu
         if interaction.user.id != self.uid:
             await interaction.response.send_message("본인만 누를 수 있어요.", ephemeral=True)
             return
+        # 🚨 DB보다 응답이 먼저(3초 토큰) — 받아 두고 나서 원래 메시지를 고쳐요.
+        if not await ack(interaction):
+            return
         doc = await sleep_room_store.watch_snooze(self.uid)
         text = (f"✅ 확인했어요! 계속 이용하세요. ({int(QUIET_LIMIT.total_seconds() // 3600)}시간 뒤에 다시 물어볼 수 있어요)"
                 if doc else "✅ 이미 처리됐어요. 이 메시지는 무시해도 돼요.")
-        await interaction.response.edit_message(content=text, view=None)
+        try:
+            await interaction.edit_original_response(content=text, view=None)
+        except discord.HTTPException as error:
+            log.info("🌙 확인 글 고치기 실패 %s: %s", self.uid, error)
         if doc:
             log.info("🌙 계속 이용 확인: %s", self.uid)
 
