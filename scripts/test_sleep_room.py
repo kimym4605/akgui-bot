@@ -45,23 +45,39 @@ class Ch:
 
 
 class VS:
-    def __init__(self, ch):
+    def __init__(self, ch, mute=False, deaf=False, stream=False, video=False):
         self.channel = ch
+        self.self_mute, self.self_deaf, self.self_stream, self.self_video = mute, deaf, stream, video
 
 
 SLEEP, SLEEP2, CHAT = Ch(1, "😴 숙면방"), Ch(2, "숙면방 2"), Ch(3, "🗣️ 수다")
 
 
+class Msg:
+    def __init__(self, channel):
+        self.id, self.channel = 777, channel
+
+
 class Member:
-    def __init__(self, uid, ch=None, bot=False):
+    def __init__(self, uid, ch=None, bot=False, mute=False, dm_ok=True):
         self.id, self.bot = uid, bot
-        self.voice = VS(ch) if ch else None
+        self.voice = VS(ch, mute=mute) if ch else None
         self.guild = None
         self.moved = "안 옮김"
+        self.dm_ok = dm_ok
+        self.dms = []
+        self.mention = f"<@{uid}>"
 
     async def move_to(self, ch, reason=None):
         self.moved = ch
-        self.voice = None
+        self.voice = VS(ch) if ch else None
+
+    async def send(self, text, **kw):
+        if not self.dm_ok:
+            import discord
+            raise discord.Forbidden(type("R", (), {"status": 403, "reason": "x"})(), "dm closed")
+        self.dms.append(text)
+        return Msg(type("DM", (), {"id": 5})())
 
 
 class Guild:
@@ -83,6 +99,19 @@ class Bot:
 
     def get_guild(self, gid):
         return self.guild if gid == self.guild.id else None
+
+    def get_partial_messageable(self, cid):
+        bot = self
+
+        class PM:
+            def get_partial_message(self, mid):
+                class P:
+                    async def edit(self, content=None, view=None):
+                        bot.edits.append(content)
+                return P()
+        return PM()
+
+    edits: list = []
 
 
 async def main():
@@ -147,6 +176,83 @@ async def main():
     since = col.find_one({"_id": 40})["since"].replace(tzinfo=timezone.utc)
     check("재시작 전 시각 유지", abs((since - three).total_seconds()) < 1)
     col.delete_many({})
+
+    print("[5] 🌙 다른 방에서 잠든 사람")
+    w = _db["sleep_watch"]
+    w.delete_many({})
+    q = sleep_room.is_quiet
+    check("마이크 끔 = 조용", q(VS(CHAT, mute=True)))
+    check("헤드셋 끔 = 조용", q(VS(CHAT, deaf=True)))
+    check("마이크 켬 = 아님", not q(VS(CHAT)))
+    check("화면 공유 중 = 아님", not q(VS(CHAT, mute=True, stream=True)))
+    check("숙면방 안 = 아님", not q(VS(SLEEP, mute=True)))
+
+    sleeper = Member(50, CHAT, mute=True)
+    g = Guild([sleeper], [CHAT, SLEEP])
+    bot = Bot(g)
+    bot.edits = []
+    cog = sleep_room.SleepRoom(bot)
+    await cog.on_voice_state_update(sleeper, VS(CHAT), VS(CHAT, mute=True))
+    check("마이크 끄면 기록", w.find_one({"_id": 50}) is not None)
+    await cog._ask_due()
+    check("3시간 전엔 안 물어봄", not sleeper.dms)
+    w.update_one({"_id": 50}, {"$set": {"since": datetime.now(timezone.utc) - timedelta(hours=3, minutes=1)}})
+    await cog._ask_due()
+    check("3시간 지나면 DM", len(sleeper.dms) == 1 and "아직 계세요" in sleeper.dms[0], str(sleeper.dms))
+    check("asked_at 기록", w.find_one({"_id": 50})["asked_at"] is not None)
+    await cog._ask_due()
+    check("두 번 안 물어봄", len(sleeper.dms) == 1)
+    await cog._move_due()
+    check("10분 전엔 안 옮김", sleeper.moved == "안 옮김")
+    w.update_one({"_id": 50}, {"$set": {"asked_at": datetime.now(timezone.utc) - timedelta(minutes=11)}})
+    await cog._move_due()
+    check("대답 없으면 숙면방으로", sleeper.moved is SLEEP, str(sleeper.moved))
+    check("기록 지움", w.find_one({"_id": 50}) is None)
+    check("확인 메시지 고침", bot.edits and "숙면방으로 옮겼어요" in bot.edits[-1], str(bot.edits))
+
+    print("[6] 🌙 깨어 있으면")
+    awake = Member(60, CHAT, mute=True)
+    g = Guild([awake], [CHAT, SLEEP])
+    bot = Bot(g)
+    bot.edits = []
+    cog = sleep_room.SleepRoom(bot)
+    await sleep_room_store.watch_start(60, 9)
+    w.update_one({"_id": 60}, {"$set": {"since": datetime.now(timezone.utc) - timedelta(hours=4)}})
+    await cog._ask_due()
+    awake.voice = VS(CHAT)                         # 마이크 켬
+    await cog.on_voice_state_update(awake, VS(CHAT, mute=True), VS(CHAT))
+    check("마이크 켜면 기록 지움", w.find_one({"_id": 60}) is None)
+    check("확인 메시지 '확인됐어요'로", bot.edits and "확인됐어요" in bot.edits[-1], str(bot.edits))
+    w.update_one({"_id": 60}, {"$set": {"asked_at": datetime.now(timezone.utc) - timedelta(minutes=20)}})
+    await cog._move_due()
+    check("안 옮김", awake.moved == "안 옮김")
+    # ✅ 아직 있어요 → 다시 3시간
+    await sleep_room_store.watch_start(61, 9)
+    w.update_one({"_id": 61}, {"$set": {"since": datetime.now(timezone.utc) - timedelta(hours=4),
+                                        "asked_at": datetime.now(timezone.utc)}})
+    doc = await sleep_room_store.watch_snooze(61)
+    after = w.find_one({"_id": 61})
+    fresh = datetime.now(timezone.utc) - after["since"].replace(tzinfo=timezone.utc) < timedelta(minutes=1)
+    check("아직 있어요 → 처음부터", doc is not None and after["asked_at"] is None and fresh, str(after))
+    check("없는 문서 snooze는 None", await sleep_room_store.watch_snooze(999) is None)
+
+    print("[7] 🌙 DM 막힌 사람은 통화방 채팅")
+    sent = []
+
+    class TalkCh(Ch):
+        async def send(self, text, **kw):
+            sent.append(text)
+            return Msg(self)
+    room = TalkCh(4, "🎲 일탈게임방")
+    closed = Member(70, room, mute=True, dm_ok=False)
+    g = Guild([closed], [room, SLEEP])
+    cog = sleep_room.SleepRoom(Bot(g))
+    await sleep_room_store.watch_start(70, 9)
+    w.update_one({"_id": 70}, {"$set": {"since": datetime.now(timezone.utc) - timedelta(hours=4)}})
+    await cog._ask_due()
+    check("채널에 멘션으로", sent and sent[0].startswith("<@70>"), str(sent))
+    check("메시지 위치 기록", w.find_one({"_id": 70})["ask_channel"] == 4)
+    w.delete_many({})
 
 
 if __name__ == "__main__":
