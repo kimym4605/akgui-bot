@@ -47,7 +47,10 @@ PANELS: dict[str, Panel] = {
     "party": Panel("📣 파티 구인", "cogs.party"),
     "party_casual": Panel("🎯 일반전 파티 구인", "cogs.party"),   # 같은 cog, 일반전이 미리 골라진 판
     "meetup": Panel("🎿 정모 참가 신청 (운영진)", "cogs.meetup"),
-    "patch": Panel("📰 게임 패치노트 (이 채널에 자동 게시)", "cogs.patch_notes"),
+    # 📰 패치노트는 게임마다 채널이 따로라 패널도 따로예요(같은 cog, 키 뒤쪽이 게임 키).
+    "patch_val": Panel("🔫 발로 패치노트 (이 채널에 자동 게시)", "cogs.patch_notes"),
+    "patch_lol": Panel("⚔️ 롤 패치노트 (이 채널에 자동 게시)", "cogs.patch_notes"),
+    "patch_tft": Panel("♟️ 롤체 패치노트 (이 채널에 자동 게시)", "cogs.patch_notes"),
 }
 
 ROOM_CHOICES = [app_commands.Choice(name=cfg["choice_name"], value=key) for key, cfg in ROOM_KINDS.items()]
@@ -92,6 +95,8 @@ class Panels(commands.Cog):
             await cog.panel(interaction, 방종류, 방종류2)
         elif 종류.value == "party_casual":
             await cog.panel(interaction, "val_casual")
+        elif 종류.value.startswith("patch_"):
+            await cog.panel(interaction, 종류.value.removeprefix("patch_"))
         else:
             await cog.panel(interaction)
 

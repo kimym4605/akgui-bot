@@ -1,11 +1,13 @@
 """📰 게임 패치노트 자동 게시 — 발로란트·롤·롤체 (2026-12-16).
 
-공식 한국어 패치노트가 나오면 `#📰｜패치노트`(패널을 박은 채널)에 올려요. 읽어 오는 방법은
+공식 한국어 패치노트가 나오면 **그 게임의 패치노트 채널**(그 게임 패널을 박은 채널)에 올려요. 읽어 오는 방법은
 `utils/patch_notes.py` 설명을 보세요.
 
 ## 사용자가 정한 것 (2026-12-16)
 
-- 채널: **새 채널 하나**에 세 게임 다. 게임은 색·이모지로 구분.
+- 채널: **게임마다 따로** — `#🔫｜발로-패치노트`(🔫 발로란트), `#⚔️｜롤-패치노트`·`#♟️｜롤체-패치노트`(🎮 롤).
+  처음엔 한 채널에 세 게임을 다 올리기로 했다가, 같은 날 "패치노트는 볼 수 있어야 하니까 따로"로 바꿨어요
+  (한 채널에 섞이면 롤만 하는 사람이 롤 패치노트를 찾기 어려워요).
 - 알림: **게임별 알림 역할**. 패널 버튼으로 각자 켜고 끄고, 그 게임 패치 때 그 역할만 불러요(@everyone 안 씀).
 - 내용: 공식 그림·링크 + **🤖 AI 3~5줄 요약** + (발로란트만) **🕵️ 바뀐 요원을 우리 서버에서 누가 많이 하는지**.
 - 범위: **정기 패치노트만**(할인 이벤트·영상·세트 소개는 안 올려요).
@@ -16,7 +18,8 @@
   → 처음 켤 때 지난 패치노트가 줄줄이 올라오지 않아요.
 - 단, **그 게임을 한 번도 안 올렸으면 최신 글 하나는 날짜와 상관없이** 올려요(12/16 사용자 질문 "왜 한 개뿐이야?":
   3일 규칙만 두면 채널을 열 때 롤·발로는 지금 적용 중인 패치도 안 보였어요).
-- 올릴 채널은 `/패널 종류:패치노트`를 쓴 채널이에요. 패널이 없으면 아무것도 안 해요.
+- 올릴 채널은 `/패널 종류:발로 패치노트`(롤·롤체도 각각)를 쓴 채널이에요. 패널이 없는 게임은 읽지도 않아요.
+  같은 채널에 여러 게임 패널을 박으면 그 채널에 같이 올라가요.
 - 🚨 새 슬래시 명령어 없음(전역 100개 한도, 지금 92개). 패널은 `/패널`, 버튼은 DynamicItem이라 재시작해도 살아요.
 - 알림 역할은 `mentionable=False`라 봇에 "모든 역할 멘션" 권한이 있어야 울려요(발로들과 같아요).
 """
@@ -39,9 +42,7 @@ log = logging.getLogger("akgui")
 CHECK_MINUTES = 15
 FRESH_DAYS = 3                 # 발표된 지 이만큼 안 된 글만 (켜자마자 옛 패치노트가 쏟아지지 않게)
 MAX_PER_GAME = 2               # 한 번 확인에 게임마다 최대 (사이트가 한꺼번에 여러 개 올려도 도배 안 되게)
-COLOR_PANEL = 0x5865F2
-
-KEY_PANEL = "patch:panel"      # {channel, message}
+KEY_PANEL = "patch:panel:{}"   # 게임 키 → {channel, message}
 KEY_ROLE = "patch:role:{}"     # 게임 키 → 역할 ID
 
 AGENT_KO = {a["en"]: a["ko"] for a in AGENTS.values() if isinstance(a, dict) and a.get("en")}
@@ -50,26 +51,22 @@ AGENT_KO = {a["en"]: a["ko"] for a in AGENTS.values() if isinstance(a, dict) and
 # ------------------------------------------------------------------
 # 화면
 # ------------------------------------------------------------------
-def panel_embed() -> discord.Embed:
-    games = " · ".join(f"{g.emoji} {g.name}" for g in pn.GAMES.values())
-    embed = discord.Embed(
-        title="📰 게임 패치노트",
-        description=(
-            f"{games}\n공식 패치노트가 나오면 **이 채널에 자동으로** 올라와요.\n\n"
-            "• 🤖 핵심 변경을 3~5줄로 요약해 드려요\n"
-            "• 🕵️ 발로란트는 바뀐 요원을 **우리 서버에서 누가 많이 하는지**도 같이 보여 드려요\n\n"
-            "🔔 아래 버튼으로 **받고 싶은 게임 알림**을 켜고 끄세요. 켠 게임의 패치노트가 나올 때만 불러 드려요."
-        ),
-        color=COLOR_PANEL,
-    )
+def panel_embed(game_key: str) -> discord.Embed:
+    game = pn.GAMES[game_key]
+    lines = [f"{game.name} 공식 패치노트가 나오면 **이 채널에 자동으로** 올라와요.", "",
+             "• 🤖 핵심 변경을 3~5줄로 요약해 드려요",
+             "• 📄 버튼으로 공식 전체 패치노트를 바로 열어요"]
+    if game_key == "val":
+        lines.append("• 🕵️ 바뀐 요원을 **우리 서버에서 누가 많이 하는지**도 같이 보여 드려요")
+    lines += ["", f"🔔 아래 버튼으로 **{game.short} 패치 알림**을 켜고 끄세요. 켜 두면 새 패치노트가 나올 때 불러 드려요."]
+    embed = discord.Embed(title=f"{game.emoji} {game.name} 패치노트", description="\n".join(lines), color=game.color)
     embed.set_footer(text=f"{CHECK_MINUTES}분마다 라이엇 공식 사이트를 확인해요")
     return embed
 
 
-def role_view() -> discord.ui.View:
+def panel_view(game_key: str) -> discord.ui.View:
     view = discord.ui.View(timeout=None)
-    for key in pn.GAMES:
-        view.add_item(PatchRoleButton(key))
+    view.add_item(PatchRoleButton(game_key))
     return view
 
 
@@ -181,8 +178,9 @@ class PatchNotes(commands.Cog):
         self.check_loop.cancel()
 
     # -------------------------- 채널·역할 --------------------------
-    def channel(self) -> discord.TextChannel | None:
-        panel = settings_store.get_setting(KEY_PANEL) or {}
+    def channel(self, game_key: str) -> discord.TextChannel | None:
+        """그 게임 패치노트를 올릴 채널(그 게임 패널을 박은 채널). 패널이 없으면 None."""
+        panel = settings_store.get_setting(KEY_PANEL.format(game_key)) or {}
         ch = self.bot.get_channel(int(panel["channel"])) if panel.get("channel") else None
         return ch if isinstance(ch, discord.TextChannel) else None
 
@@ -214,8 +212,9 @@ class PatchNotes(commands.Cog):
     # -------------------------- 확인·게시 --------------------------
     async def check(self) -> list[str]:
         """한 번 확인해서 새 패치노트를 올려요. 올린 글 제목 목록을 돌려줘요."""
-        channel = self.channel()
-        if channel is None:
+        channels = {key: self.channel(key) for key in pn.GAMES}
+        channels = {key: ch for key, ch in channels.items() if ch is not None}
+        if not channels:
             return []
         posted: list[str] = []
         async with self._lock:
@@ -223,7 +222,8 @@ class PatchNotes(commands.Cog):
             fresh_after = now - datetime.timedelta(days=FRESH_DAYS)
             async with pn.new_session() as session:
                 todo: list[pn.Article] = []
-                for key, game in pn.GAMES.items():
+                for key in channels:                      # 패널이 있는 게임만 읽어요
+                    game = pn.GAMES[key]
                     articles = await pn.fetch_list(session, key)
                     if articles is None:
                         continue                          # 못 읽었어요(로그는 fetch_page가 남겨요). 다음에 다시.
@@ -245,7 +245,7 @@ class PatchNotes(commands.Cog):
                     if not await patch_note_store.claim(article.url, article.game, article.title, article.published):
                         continue                          # 이미 올렸어요
                     try:
-                        await self.post(channel, session, article)
+                        await self.post(channels[article.game], session, article)
                         posted.append(article.title)
                     except Exception:  # noqa: BLE001
                         log.warning("📰 패치노트를 올리지 못했어요 — 다음 확인 때 다시 해요 (%s)", article.url, exc_info=True)
@@ -288,8 +288,8 @@ class PatchNotes(commands.Cog):
         return message
 
     # -------------------------- 패널 --------------------------
-    # 🧭 슬래시 명령어가 아니에요 — `/패널 종류:패치노트`(cogs/panels.py)가 이 함수를 불러요.
-    async def panel(self, interaction: discord.Interaction):
+    # 🧭 슬래시 명령어가 아니에요 — `/패널 종류:발로 패치노트`(롤·롤체도, cogs/panels.py)가 이 함수를 불러요.
+    async def panel(self, interaction: discord.Interaction, game_key: str):
         if not await ack(interaction, ephemeral=True):
             return
         if interaction.guild is None or interaction.user.id != interaction.guild.owner_id:
@@ -299,11 +299,13 @@ class PatchNotes(commands.Cog):
         if not isinstance(channel, discord.TextChannel):
             await interaction.followup.send("텍스트 채널에서 써주세요.", ephemeral=True)
             return
+        game = pn.GAMES[game_key]
 
-        old = settings_store.get_setting(KEY_PANEL) or {}
-        message = await channel.send(embed=panel_embed(), view=role_view())
-        settings_store.set_setting(KEY_PANEL, {"channel": channel.id, "message": message.id})
-        log.info("📰 패치노트 패널 게시: 채널 %s", channel.id)
+        key = KEY_PANEL.format(game_key)
+        old = settings_store.get_setting(key) or {}
+        message = await channel.send(embed=panel_embed(game_key), view=panel_view(game_key))
+        settings_store.set_setting(key, {"channel": channel.id, "message": message.id})
+        log.info("📰 %s 패치노트 패널 게시: 채널 %s", game.short, channel.id)
 
         # 예전 패널이 남아 있으면 지워요(버튼이 두 군데 있으면 헷갈려요).
         if old.get("channel") and old.get("message") and int(old["message"]) != message.id:
@@ -314,13 +316,13 @@ class PatchNotes(commands.Cog):
                 except discord.HTTPException:
                     pass
 
-        missing = [g.short for key, g in pn.GAMES.items()
-                   if await self.role(interaction.guild, key, create=True) is None]
-        notes = [f"📰 {channel.mention} 에 패치노트 패널을 올렸어요. 이제 새 패치노트가 이 채널에 올라와요.",
-                 "-# 게임마다 지금 최신 패치노트가 곧바로 올라와요(처음 한 번). 그 뒤로는 새 패치만 올라와요.",
+        role = await self.role(interaction.guild, game_key, create=True)
+        notes = [f"{game.emoji} {channel.mention} 에 {game.short} 패치노트 패널을 올렸어요. "
+                 f"이제 {game.name} 패치노트가 이 채널에 올라와요.",
+                 "-# 지금 최신 패치노트가 곧바로 올라와요(처음 한 번). 그 뒤로는 새 패치만 올라와요.",
                  "-# 메시지를 **고정(핀)** 해두면 새로 온 사람도 바로 찾아요."]
-        if missing:
-            notes.append(f"⚠️ 알림 역할을 만들지 못했어요({', '.join(missing)}). 봇에 역할 관리 권한이 있는지 확인해 주세요.")
+        if role is None:
+            notes.append("⚠️ 알림 역할을 만들지 못했어요. 봇에 역할 관리 권한이 있는지 확인해 주세요.")
         elif not self.can_ping_roles(interaction.guild):
             notes.append("⚠️ 봇에 **모든 역할 멘션** 권한이 없어서 알림이 울리지 않아요. 권한을 주면 바로 울려요.")
         await interaction.followup.send("\n".join(notes), ephemeral=True)

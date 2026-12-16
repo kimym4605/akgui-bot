@@ -162,9 +162,13 @@ def test_summary_and_embed():
     view = cog.post_view(art)
     ids = [getattr(i, "custom_id", None) for i in view.children]
     check("글 버튼: 원문 링크 + 그 게임 알림", view.children[0].url == art.url and "akgui:patch:role:val" in ids, str(ids))
-    pv = cog.role_view()
-    check("패널 버튼 3개", [i.custom_id for i in pv.children] == [f"akgui:patch:role:{k}" for k in pn.GAMES],
-          str([i.custom_id for i in pv.children]))
+    for key in pn.GAMES:
+        pv = cog.panel_view(key)
+        check(f"{key} 패널 버튼 = 그 게임 알림 하나", [i.custom_id for i in pv.children] == [f"akgui:patch:role:{key}"],
+              str([i.custom_id for i in pv.children]))
+    check("발로 패널에만 🕵️ 요원 안내", "🕵️" in cog.panel_embed("val").description
+          and "🕵️" not in cog.panel_embed("lol").description)
+    check("패널 제목은 그 게임", cog.panel_embed("tft").title == "♟️ 전략적 팀 전투 패치노트", cog.panel_embed("tft").title)
     check("역할 이름이 이모지 떼도 서로 다름", len({pn.plain(g.role_name) for g in pn.GAMES.values()}) == 3)
 
 
@@ -180,9 +184,10 @@ async def test_loop():
     lists = {"val": [art("val", 1, 10), art("val", 2, 1)],
              "lol": [art("lol", 3, 2.5), art("lol", 4, 2), art("lol", 5, 0.5)],
              "tft": [art("tft", 6, 20), art("tft", 7, 15)]}   # 한 번도 안 올린 게임, 둘 다 오래됨
-    claimed, released, posts = set(["https://playvalorant.com/p2"]), [], []
+    claimed, released, posts, fetched, wrong_channel = set(["https://playvalorant.com/p2"]), [], [], [], []
 
     async def fake_list(session, key):
+        fetched.append(key)
         return lists[key]
 
     async def fake_claim(url, *a):
@@ -198,12 +203,15 @@ async def test_loop():
         released.append(url)
 
     class Ch:
-        id = 1
+        def __init__(self, game):
+            self.game, self.id = game, hash(game)
 
     c = cog.PatchNotes.__new__(cog.PatchNotes)
     c._lock, c._warned, c._tasks = asyncio.Lock(), set(), set()
 
     async def fake_post(channel, session, a):
+        if channel.game != a.game:
+            wrong_channel.append((channel.game, a.url))
         if a.url.endswith("p4"):
             raise discord.HTTPException(type("R", (), {"status": 500, "reason": "x"})(), "boom")
         posts.append(a.url)
@@ -217,10 +225,14 @@ async def test_loop():
     cog.asyncio.sleep = no_sleep
     c.post = fake_post
     try:
-        c.channel = lambda: None
-        check("패널이 없으면 아무것도 안 함", await c.check() == [] and not posts)
-        c.channel = lambda: Ch()
+        c.channel = lambda key: None
+        check("패널이 없으면 아무것도 안 함 (목록도 안 읽음)", await c.check() == [] and not posts and not fetched, str(fetched))
+        c.channel = lambda key: Ch(key) if key == "val" else None
+        await c.check()
+        check("패널 있는 게임(발로)만 읽음", fetched == ["val"], str(fetched))
+        c.channel = lambda key: Ch(key)
         got = await c.check()
+        check("글은 그 게임 채널로", not wrong_channel, str(wrong_channel))
         lists["tft"] = None                                   # 다음 확인: 롤체 목록을 못 읽음
         lists["val"].append(art("val", 8, 20))                # 이미 올린 게임에 오래된 글이 끼어도
         got2 = await c.check()
