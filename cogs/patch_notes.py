@@ -14,6 +14,8 @@
 
 - 15분마다 세 게임 목록을 한 장씩 읽어요(`CHECK_MINUTES`). 발표된 지 `FRESH_DAYS`일 안 된 글 중 안 올린 것만 올려요
   → 처음 켤 때 지난 패치노트가 줄줄이 올라오지 않아요.
+- 단, **그 게임을 한 번도 안 올렸으면 최신 글 하나는 날짜와 상관없이** 올려요(12/16 사용자 질문 "왜 한 개뿐이야?":
+  3일 규칙만 두면 채널을 열 때 롤·발로는 지금 적용 중인 패치도 안 보였어요).
 - 올릴 채널은 `/패널 종류:패치노트`를 쓴 채널이에요. 패널이 없으면 아무것도 안 해요.
 - 🚨 새 슬래시 명령어 없음(전역 100개 한도, 지금 92개). 패널은 `/패널`, 버튼은 DynamicItem이라 재시작해도 살아요.
 - 알림 역할은 `mentionable=False`라 봇에 "모든 역할 멘션" 권한이 있어야 울려요(발로들과 같아요).
@@ -234,6 +236,9 @@ class PatchNotes(commands.Cog):
                     self._warned.discard(key)
                     new = [a for a in articles
                            if fresh_after <= a.published <= now + datetime.timedelta(minutes=10)]
+                    latest = articles[-1]
+                    if (not new or new[-1].url != latest.url) and not await patch_note_store.has_any(key):
+                        new.append(latest)                # 처음이면 지금 적용 중인 패치는 보여줘요
                     todo.extend(new[-MAX_PER_GAME:])
                     await asyncio.sleep(1)
                 for article in sorted(todo, key=lambda a: a.published):
@@ -312,7 +317,7 @@ class PatchNotes(commands.Cog):
         missing = [g.short for key, g in pn.GAMES.items()
                    if await self.role(interaction.guild, key, create=True) is None]
         notes = [f"📰 {channel.mention} 에 패치노트 패널을 올렸어요. 이제 새 패치노트가 이 채널에 올라와요.",
-                 f"-# 최근 {FRESH_DAYS}일 안에 나온 패치노트가 있으면 곧바로 올라와요.",
+                 "-# 게임마다 지금 최신 패치노트가 곧바로 올라와요(처음 한 번). 그 뒤로는 새 패치만 올라와요.",
                  "-# 메시지를 **고정(핀)** 해두면 새로 온 사람도 바로 찾아요."]
         if missing:
             notes.append(f"⚠️ 알림 역할을 만들지 못했어요({', '.join(missing)}). 봇에 역할 관리 권한이 있는지 확인해 주세요.")

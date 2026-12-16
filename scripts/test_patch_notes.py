@@ -8,7 +8,7 @@
   2. 본문: 롤체처럼 칸(`characterChanges`)에 나뉜 변경도 모으고, 관련 글 칸은 빼요
   3. 🕵️ 바뀐 요원: '요원 업데이트' 칸에서 이름이 그 자체로 적힌 것만(스킬 이름·버그 수정 칸은 아님)
   4. 패치 하이라이트 그림, AI 요약 다듬기, 요원 줄, 임베드 길이
-  5. 확인 루프: 오래된 글 안 올림·게임마다 최대 개수·이미 올린 글 건너뜀·실패하면 다시 하게 풀어 둠
+  5. 확인 루프: 오래된 글 안 올림(처음 보는 게임은 최신 글 하나는 올림)·게임마다 최대 개수·이미 올린 글 건너뜀·실패하면 다시 하게 풀어 둠
 """
 import asyncio
 import json
@@ -179,7 +179,7 @@ async def test_loop():
 
     lists = {"val": [art("val", 1, 10), art("val", 2, 1)],
              "lol": [art("lol", 3, 2.5), art("lol", 4, 2), art("lol", 5, 0.5)],
-             "tft": None}                                     # 못 읽음
+             "tft": [art("tft", 6, 20), art("tft", 7, 15)]}   # 한 번도 안 올린 게임, 둘 다 오래됨
     claimed, released, posts = set(["https://playvalorant.com/p2"]), [], []
 
     async def fake_list(session, key):
@@ -190,6 +190,9 @@ async def test_loop():
             return False
         claimed.add(url)
         return True
+
+    async def fake_has_any(game):
+        return any(u.startswith(pn.GAMES[game].origin + "/") for u in claimed)
 
     async def fake_release(url):
         released.append(url)
@@ -205,11 +208,12 @@ async def test_loop():
             raise discord.HTTPException(type("R", (), {"status": 500, "reason": "x"})(), "boom")
         posts.append(a.url)
 
-    old = (pn.fetch_list, cog.patch_note_store.claim, cog.patch_note_store.release, asyncio.sleep)
+    store = cog.patch_note_store
+    old = (pn.fetch_list, store.claim, store.release, store.has_any, asyncio.sleep)
 
     async def no_sleep(_):
         return None
-    pn.fetch_list, cog.patch_note_store.claim, cog.patch_note_store.release = fake_list, fake_claim, fake_release
+    pn.fetch_list, store.claim, store.release, store.has_any = fake_list, fake_claim, fake_release, fake_has_any
     cog.asyncio.sleep = no_sleep
     c.post = fake_post
     try:
@@ -217,14 +221,22 @@ async def test_loop():
         check("패널이 없으면 아무것도 안 함", await c.check() == [] and not posts)
         c.channel = lambda: Ch()
         got = await c.check()
+        lists["tft"] = None                                   # 다음 확인: 롤체 목록을 못 읽음
+        lists["val"].append(art("val", 8, 20))                # 이미 올린 게임에 오래된 글이 끼어도
+        got2 = await c.check()
     finally:
-        pn.fetch_list, cog.patch_note_store.claim, cog.patch_note_store.release, cog.asyncio.sleep = old
+        pn.fetch_list, store.claim, store.release, store.has_any, cog.asyncio.sleep = old
     check(f"{cog.FRESH_DAYS}일 지난 글(val 1)은 안 올림", "https://playvalorant.com/p1" not in posts, str(posts))
     check("이미 올린 글(val 2)은 건너뜀", "https://playvalorant.com/p2" not in posts, str(posts))
     check(f"게임마다 최대 {cog.MAX_PER_GAME}개 — 가장 새 것들(lol 4·5), lol 3은 안 함",
           "https://www.leagueoflegends.com/p3" not in claimed, str(sorted(claimed)))
-    check("실패한 글(lol 4)은 다시 하게 풀어 둠", released == ["https://www.leagueoflegends.com/p4"], str(released))
-    check("올린 글 = lol 5 하나", posts == ["https://www.leagueoflegends.com/p5"] and got == ["lol 5"], f"{posts} {got}")
+    check("실패한 글(lol 4)은 다시 하게 풀어 둠", "https://www.leagueoflegends.com/p4" in released, str(released))
+    check("처음 보는 게임(롤체)은 오래됐어도 최신 글 하나(tft 7)만, 그 전 글(tft 6)은 안 올림",
+          "https://teamfighttactics.leagueoflegends.com/p7" in posts
+          and "https://teamfighttactics.leagueoflegends.com/p6" not in claimed, str(posts))
+    check("첫 확인에서 올린 글 = 롤체 7, 롤 5 (발표 순서대로)", got == ["tft 7", "lol 5"], str(got))
+    check("두 번째 확인: 이미 올린 게임은 오래된 글을 안 올림, 목록 못 읽은 게임은 건너뜀",
+          "https://playvalorant.com/p8" not in claimed and got2 == [], f"{got2} {sorted(claimed)}")
 
 
 async def test_live():

@@ -46,6 +46,15 @@ def _release_sync(url: str) -> None:
     _posts.delete_one({"_id": url, "status": "posting"})
 
 
+def _has_any_sync(game: str) -> bool:
+    return _posts.count_documents({"game": game}, limit=1) > 0
+
+
+async def has_any(game: str) -> bool:
+    """이 게임 패치노트를 한 번이라도 올렸나(올리는 중 포함). 처음이면 최신 글 하나는 날짜와 상관없이 올려요."""
+    return await asyncio.to_thread(_has_any_sync, game)
+
+
 async def claim(url: str, game: str, title: str, published: datetime) -> bool:
     """처음 보는 글이면 True(이제 내가 올려요), 이미 올렸거나 올리는 중이면 False."""
     return await asyncio.to_thread(_claim_sync, url, game, title, published)
