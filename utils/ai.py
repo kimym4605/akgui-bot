@@ -123,6 +123,7 @@ async def ask(
     feature: str,
     max_tokens: int = 500,
     model: str | None = None,
+    thinking: dict | None = None,
     cache_key: str | None = None,
     cache_hours: float | None = 72.0,
 ) -> str | None:
@@ -133,6 +134,10 @@ async def ask(
 
     `cache_key`를 주면 같은 키의 답을 재사용해요(호출 0원). 키에는 **입력 데이터의
     지문**을 넣으세요 — `fingerprint()`를 쓰면 돼요.
+
+    `thinking`은 모델이 기본으로 생각부터 하는 경우에만 넘겨요. 🚨 Sonnet 5.5는 안 넘기면 생각부터 해서
+    `max_tokens`를 다 쓰고 **빈 답(None)**이 나와요(12/16 패치노트 요약 시험). 끌 때는 `{"type": "between_tools"}`
+    (`{"type": "disabled"}`는 400). 기본 모델 Haiku 4.5는 원래 생각을 안 해서 안 넘겨도 돼요.
     """
     if cache_key:
         try:
@@ -162,6 +167,7 @@ async def ask(
                 }
             ],
             messages=[{"role": "user", "content": user}],
+            **({"thinking": thinking} if thinking else {}),
         )
     except asyncio.TimeoutError:
         log.warning("🤖 [%s] 응답이 늦어 끊었어요", feature)

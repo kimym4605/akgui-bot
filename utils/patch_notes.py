@@ -323,18 +323,99 @@ def agent_lines(agent_ens: list[str], stats: dict[str, dict], ko_of: dict[str, s
 # 🤖 AI 요약
 # ------------------------------------------------------------------
 # 지시문을 바꾸면 올려요 — 캐시 키에 들어가서 예전 요약을 다시 쓰지 않게 돼요.
-SUMMARY_VERSION = 2
+# v3(12/16): 롤체 19.2 요약이 '더블 업 경제력 축소'에 (상향)을 붙이고, 원문의 '일반에 더 가깝게'를
+#   '일반 모드 수준으로'라고 세게 썼어요 → 상향·하향은 세기가 바뀌는 것에만, 정도는 원문 그대로, 명사형으로.
+# v4(12/16): v3 시험에서 오공 '40/…/60% ⇒ 35/…/55%'를 '35~60% → 35~55%'로 잘못 옮기고, '초반 조합 재편성'
+#   같은 해석을 붙였어요 → 범위 쓰는 법·해석 금지·'대기시간 상향' 같은 헷갈리는 말 금지. 숫자 검사도 넓혔어요.
+# v5(12/16): 그래도 Haiku 4.5는 '~로 메타 다양화' 같은 해석을 계속 붙여서 요약만 Sonnet 5.5로 바꿨어요.
+#   같은 원문으로 비교하니 Sonnet은 해석 없이 바뀐 것만, 숫자·내용 전부 원문과 맞았어요(2초, 한 번 약 4센트,
+#   패치노트는 한 달에 6건 남짓). Sonnet이 안 되면(거절·크레딧·시간 초과) 기본 모델로 한 번 더 해요.
+SUMMARY_VERSION = 5
+SUMMARY_MODEL = "claude-sonnet-5-5"
+SUMMARY_THINKING = {"type": "between_tools"}     # 🚨 안 넘기면 생각만 하다 빈 답 (utils.ai.ask 설명)
 SUMMARY_SYSTEM = (
     "너는 한국 게임 디스코드 서버에서 공식 패치노트를 요약하는 담당이야. 주어진 패치노트 원문만 보고, "
     "플레이어에게 영향이 가장 큰 변경을 한국어로 요약해.\n"
     "규칙:\n"
     "- 딱 3~5줄. 변경이 많으면 가장 큰 것만 골라.\n"
     "- 한 줄에 변경 하나, 각 줄은 '• '로 시작. 길면 줄을 바꾸지 말고 짧게 줄여서 70자 안쪽으로.\n"
-    "- 상향이면 줄 끝에 (상향), 하향이면 (하향), 둘 다 아니면 아무것도 붙이지 마.\n"
-    "- 숫자와 이름은 원문 그대로. 원문에 없는 내용·추측·평가(사기다, 망했다 등)는 쓰지 마.\n"
+    "- '~됩니다' 같은 문장 말고 짧은 명사형으로 끝내. 예: '• 베인 Q 추가 피해량 75~115% → 85~125% (상향)'\n"
+    "- (상향)·(하향)은 챔피언·요원·무기·아이템·특성·증강의 **세기**가 바뀔 때만 붙여: 세지면 (상향), 약해지면 (하향). "
+    "모드·경제·보상·시스템·편의 기능 변경, 세지고 약해지는 게 섞인 줄에는 아무것도 붙이지 마.\n"
+    "- 숫자·이름·정도·방향은 원문 그대로. 원문이 '~에 더 가깝게'라고 하면 '~ 수준으로'처럼 세게 바꾸지 마. "
+    "원문에 없는 내용·추측·평가(사기다, 망했다 등)는 쓰지 마.\n"
+    "- 단계별 수치는 원문 수열의 **첫 값~끝 값**으로 줄여: '40/45/50/55/60% ⇒ 35/40/45/50/55%'는 "
+    "'40~60% → 35~55%'. 다른 수열의 값을 섞지 마.\n"
+    "- 무엇이 어떻게 바뀌었는지만 써. '~로 메타 다양화', '~로 조합 재편성' 같은 결과·해석은 원문에 그렇게 써 있어도 붙이지 마.\n"
+    "- 재사용 대기시간·비용·사거리처럼 숫자가 늘고 주는 건 '증가'·'감소'로 써. '상향'·'하향'이라는 말은 줄 끝 표시에만 써.\n"
     "- 큰 변경이 적을 때만 버그 수정·장식 요소를 넣어.\n"
     "- 머리말·맺음말·빈 줄 없이 '• ' 줄만 써."
 )
+
+_NUM = re.compile(r"\d+(?:[.,]\d+)*")
+_N = r"\d+(?:\.\d+)?"
+_SEQ = re.compile(rf"{_N}(?:\s*/\s*{_N})+")                                  # 40/45/50/55/60
+_RANGE = re.compile(rf"({_N})\s*[~～]\s*({_N})")                              # 40~60
+_ARROW = re.compile(rf"({_N})[^\d→⇒]{{0,8}}?(?:→|⇒|->|>>>|에서)[^\d]{{0,12}}?({_N})")   # 60% → 40%, 6.5발에서 7발로
+ARROW_WINDOW = 300     # 원문에서 바뀌기 전 값과 바뀐 값이 이만큼 안에 있어야 해요
+
+
+def _flat(s: str) -> str:
+    """쉼표 자리 구분(1,160)을 떼고 공백을 하나로 — 원문과 요약을 같은 모양으로 맞춰 비교해요."""
+    return re.sub(r"\s+", " ", re.sub(r"(?<=\d),(?=\d{3})", "", s or ""))
+
+
+def _numbers(s: str) -> set[str]:
+    return set(_NUM.findall(_flat(s)))
+
+
+def _num_at(n: str) -> str:
+    """숫자 n이 더 긴 숫자의 일부(15 ⊂ 115, 6 ⊂ 6.5)가 아닐 때만 맞는 정규식."""
+    return rf"(?<![\d.]){re.escape(n)}(?![\d]|\.\d)"
+
+
+def _line_problem(line: str, src: str, src_nums: set[str]) -> str | None:
+    """요약 한 줄이 원문과 안 맞는 까닭. 맞으면 None."""
+    flat = _flat(line)
+    missing = _numbers(flat) - src_nums
+    if missing:
+        return f"원문에 없는 숫자 {sorted(missing)}"
+    for m in _SEQ.finditer(flat):
+        seq = re.sub(r"\s*/\s*", "/", m.group())
+        if not re.search(r"\s*/\s*".join(_num_at(p) for p in seq.split("/")), src):
+            return f"원문에 없는 수열 {seq}"
+    for a, b in _RANGE.findall(flat):
+        if not re.search(rf"{_num_at(a)}(?:\s*/\s*{_N})*\s*(?:/|~|～|-|–)\s*{_num_at(b)}", src):
+            return f"원문 수열과 안 맞는 범위 {a}~{b}"
+    for a, b in _ARROW.findall(flat):
+        if not re.search(rf"{_num_at(a)}.{{0,{ARROW_WINDOW}}}?{_num_at(b)}", src):
+            return f"원문에서 {a} 다음에 {b}가 안 나옴"
+    return None
+
+
+def drop_unsupported(summary: str | None, source: str) -> str | None:
+    """**원문과 숫자가 안 맞는 줄**은 빼요 — AI가 수치를 지어내거나 잘못 옮긴 줄이 그대로 나가지 않게.
+
+    12/16 첫 게시 세 글은 손으로 원문과 대조했어요. 그 대조를 봇이 매번 해요.
+    - 숫자 하나하나가 원문에 있는지
+    - `a/b/c` 수열이 원문에 그대로 있는지
+    - 범위 `a~b`가 원문의 수열 하나(첫 값 a, 끝 값 b)와 맞는지 — v3 시험의 '35~60%'(원문은 40/…/60, 35/…/55)를 잡아요
+    - 화살표 `a → b`(또는 'a에서 b로')의 a 뒤에 b가 원문에서 가까이 나오는지
+    쉼표만 다른 숫자(1,160 ↔ 1160)는 같은 숫자로 봐요. 2줄 미만 남으면 None(→ 공식 설명만)."""
+    if not summary:
+        return None
+    src = _flat(source)
+    src_nums = _numbers(src)
+    kept, dropped = [], []
+    for line in summary.splitlines():
+        why = _line_problem(line, src, src_nums)
+        if why:
+            dropped.append(f"{line} ({why})")
+        else:
+            kept.append(line)
+    if dropped:
+        log.warning("📰 요약에서 원문과 숫자가 안 맞는 줄을 뺐어요: %s", dropped)
+    return "\n".join(kept) if len(kept) >= 2 else None
 
 
 def clean_summary(text: str | None) -> str | None:
@@ -366,10 +447,16 @@ async def summarize(article: Article, text: str) -> str | None:
     if len(body) < 80:
         return None
     user = f"게임: {GAMES[article.game].name}\n제목: {article.title}\n\n{body}"
-    out = await ai.ask(SUMMARY_SYSTEM, user, feature="패치노트요약", max_tokens=600,
-                       cache_key="patchnote:" + ai.fingerprint(SUMMARY_VERSION, article.url, len(body)),
-                       cache_hours=None)
-    return clean_summary(out)
+    out = None
+    for model, thinking in ((SUMMARY_MODEL, SUMMARY_THINKING), (None, None)):     # None = 기본 모델
+        out = await ai.ask(SUMMARY_SYSTEM, user, feature="패치노트요약", max_tokens=600, model=model, thinking=thinking,
+                           cache_key="patchnote:" + ai.fingerprint(SUMMARY_VERSION, model or ai.DEFAULT_MODEL,
+                                                                   article.url, len(body)),
+                           cache_hours=None)
+        if out:
+            break
+        log.warning("📰 %s 요약 실패: %s", model or ai.DEFAULT_MODEL, article.title)
+    return drop_unsupported(clean_summary(out), body)
 
 
 # ------------------------------------------------------------------

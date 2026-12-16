@@ -145,7 +145,51 @@ def test_summary_and_embed():
     got_many = pn.clean_summary(many).splitlines()
     check("11줄을 써도 5줄까지, 5번째 줄의 이어짐은 살림", len(got_many) == 5 and got_many[-1] == "• 변경 4 이어짐 4", str(got_many))
     check("줄이 1개뿐이면 None(공식 설명만)", pn.clean_summary("• 하나만") is None)
+    src = "## 챔피언\n- 세라핀 피해량 550/825/1,160 >>> 520/780/1,150\n- 그레이브즈 계수 60% >>> 40%\n- 베인 상향"
+    kept = pn.drop_unsupported("• 세라핀 550/825/1160 → 520/780/1150 (하향)\n• 그레이브즈 60% → 45% (하향)\n• 베인 상향", src)
+    check("원문에 없는 숫자(45%)가 든 줄만 뺌, 쉼표 차이(1,160↔1160)는 같은 숫자",
+          kept == "• 세라핀 550/825/1160 → 520/780/1150 (하향)\n• 베인 상향", str(kept))
+    check("빼고 나서 1줄만 남으면 None", pn.drop_unsupported("• 그레이브즈 60% → 45%\n• 베인 상향", src) is None)
+    wk = ("### W - 분신 전사\n- 분신 피해량: 40/45/50/55/60% ⇒ 35/40/45/50/55%\n"
+          "### R - 회전격\n- 재사용 대기시간: 130/110/90초 ⇒ 130/120/110초\n- 연사 속도: 초당 6.5발 → 7발")
+    check("범위가 원문 수열과 맞으면 둠 (40~60% → 35~55%)",
+          pn._line_problem("• 오공 W 40~60% → 35~55% (하향)", pn._flat(wk), pn._numbers(wk)) is None)
+    check("수열을 섞은 범위는 뺌 (v3 시험의 35~60%)",
+          "범위" in (pn._line_problem("• 오공 W 35~60% → 35~55% (하향)", pn._flat(wk), pn._numbers(wk)) or ""))
+    check("수열·'에서 ~로'·소수 그대로면 둠",
+          pn._line_problem("• 오공 R 130/110/90초에서 130/120/110초로 증가, 연사 속도 6.5발 → 7발", pn._flat(wk), pn._numbers(wk)) is None)
+    check("화살표 앞뒤가 뒤바뀌면 뺌 (7발 → 6.5발)",
+          pn._line_problem("• 연사 속도 7발 → 6.5발", pn._flat(wk), pn._numbers(wk)) is not None)
+    check("원문에 없는 수열은 뺌", pn._line_problem("• R 130/100/90초", pn._flat(wk), pn._numbers(wk)) is not None)
+    check("15는 115의 일부로 치지 않음", pn._numbers("115%") == {"115"} and
+          pn._line_problem("• 15 → 7", pn._flat("115 → 7"), pn._numbers("15 115 → 7")) is not None)
+    check("지시문: 상향·하향은 세기가 바뀔 때만", "세기" in pn.SUMMARY_SYSTEM and pn.SUMMARY_VERSION >= 3)
     check("빈 답 → None", pn.clean_summary(None) is None)
+
+    # 요약 모델: Sonnet(생각 끔) → 안 되면 기본 모델
+    from utils import ai as ai_mod
+    calls = []
+    body_src = "## 챔피언\n- 베인 Q 추가 피해량: 75/85/95/105/115% ⇒ 85/95/105/115/125%\n- 레오나 방어력: 43 ⇒ 38\n" * 3
+
+    async def fake_ask(system, user, *, feature, max_tokens=500, model=None, thinking=None, cache_key=None, cache_hours=72.0):
+        calls.append((model, thinking, cache_key))
+        if model == pn.SUMMARY_MODEL and sonnet_fails:
+            return None
+        return "• 베인 Q 75~115% → 85~125% (상향)\n• 레오나 방어력 43 → 38 (하향)"
+
+    real_ask, ai_mod.ask = ai_mod.ask, fake_ask
+    try:
+        art = pn.Article("lol", "https://x/lol", "롤 패치", datetime.now(timezone.utc), "", None)
+        sonnet_fails = False
+        got = asyncio.run(pn.summarize(art, body_src))
+        check("요약은 Sonnet에 생각을 끄고 물어봄", calls == [(pn.SUMMARY_MODEL, {"type": "between_tools"}, calls[0][2])]
+              and got and got.count("• ") == 2, str(calls))
+        calls.clear(); sonnet_fails = True
+        got = asyncio.run(pn.summarize(art, body_src))
+        check("Sonnet이 안 되면 기본 모델로 한 번 더", [c[0] for c in calls] == [pn.SUMMARY_MODEL, None] and got is not None, str(calls))
+        check("모델마다 캐시 키가 다름", calls[0][2] != calls[1][2])
+    finally:
+        ai_mod.ask = real_ask
 
     from cogs import patch_notes as cog
     art = pn.Article("val", "https://playvalorant.com/x", "발로란트 13.12 패치 노트",
