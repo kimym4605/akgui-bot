@@ -47,6 +47,7 @@ PANELS: dict[str, Panel] = {
     "party": Panel("📣 파티 구인", "cogs.party"),
     "party_casual": Panel("🎯 일반전 파티 구인", "cogs.party"),   # 같은 cog, 일반전이 미리 골라진 판
     "meetup": Panel("🎿 정모 참가 신청 (운영진)", "cogs.meetup"),
+    "patch": Panel("📰 게임 패치노트 (이 채널에 자동 게시)", "cogs.patch_notes"),
 }
 
 ROOM_CHOICES = [app_commands.Choice(name=cfg["choice_name"], value=key) for key, cfg in ROOM_KINDS.items()]
@@ -62,7 +63,7 @@ class Panels(commands.Cog):
 
     @app_commands.command(
         name="패널",
-        description="[서버 소유자] 이 채널에 상설 패널을 박아둬요 (상점·낚시·카드·방·발로들·공동목표·작전판·파티·정모)",
+        description="[서버 소유자] 이 채널에 상설 패널을 박아둬요 (상점·낚시·카드·방·발로들·공동목표·작전판·파티·정모·패치노트)",
     )
     @app_commands.describe(
         종류="올릴 패널",
