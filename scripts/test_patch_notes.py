@@ -169,6 +169,8 @@ def test_summary_and_embed():
     check("발로 패널에만 🕵️ 요원 안내", "🕵️" in cog.panel_embed("val").description
           and "🕵️" not in cog.panel_embed("lol").description)
     check("패널 제목은 그 게임", cog.panel_embed("tft").title == "♟️ 전략적 팀 전투 패치노트", cog.panel_embed("tft").title)
+    check("기본 채널이 게임마다 따로 있음", set(cog.DEFAULT_CHANNELS) == set(pn.GAMES)
+          and len(set(cog.DEFAULT_CHANNELS.values())) == len(pn.GAMES), str(cog.DEFAULT_CHANNELS))
     check("역할 이름이 이모지 떼도 서로 다름", len({pn.plain(g.role_name) for g in pn.GAMES.values()}) == 3)
 
 

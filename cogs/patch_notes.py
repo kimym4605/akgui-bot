@@ -18,8 +18,9 @@
   → 처음 켤 때 지난 패치노트가 줄줄이 올라오지 않아요.
 - 단, **그 게임을 한 번도 안 올렸으면 최신 글 하나는 날짜와 상관없이** 올려요(12/16 사용자 질문 "왜 한 개뿐이야?":
   3일 규칙만 두면 채널을 열 때 롤·발로는 지금 적용 중인 패치도 안 보였어요).
-- 올릴 채널은 `/패널 종류:발로 패치노트`(롤·롤체도 각각)를 쓴 채널이에요. 패널이 없는 게임은 읽지도 않아요.
-  같은 채널에 여러 게임 패널을 박으면 그 채널에 같이 올라가요.
+- 올릴 채널은 `/패널 종류:발로 패치노트`(롤·롤체도 각각)를 쓴 채널이고, 그런 적이 없으면 `DEFAULT_CHANNELS`
+  (12/16에 만든 `📰 패치노트` 카테고리의 세 채널, 패널은 봇 계정으로 REST로 올려 고정함)예요.
+  같은 채널에 여러 게임 패널을 박으면 그 채널에 같이 올라가요. 채널을 못 찾는 게임은 읽지도 않아요.
 - 🚨 새 슬래시 명령어 없음(전역 100개 한도, 지금 92개). 패널은 `/패널`, 버튼은 DynamicItem이라 재시작해도 살아요.
 - 알림 역할은 `mentionable=False`라 봇에 "모든 역할 멘션" 권한이 있어야 울려요(발로들과 같아요).
 """
@@ -44,6 +45,13 @@ FRESH_DAYS = 3                 # 발표된 지 이만큼 안 된 글만 (켜자�
 MAX_PER_GAME = 2               # 한 번 확인에 게임마다 최대 (사이트가 한꺼번에 여러 개 올려도 도배 안 되게)
 KEY_PANEL = "patch:panel:{}"   # 게임 키 → {channel, message}
 KEY_ROLE = "patch:role:{}"     # 게임 키 → 역할 ID
+
+# `/패널`을 안 썼을 때 올릴 채널 — 📰 패치노트 카테고리 (2026-12-16 만듦). `/패널`로 박은 채널이 이겨요.
+DEFAULT_CHANNELS = {
+    "val": 1582693617246404719,    # #🔫｜발로-패치노트
+    "lol": 1582698209933918260,    # #⚔️｜롤-패치노트
+    "tft": 1582698216527241289,    # #♟️｜롤체-패치노트
+}
 
 AGENT_KO = {a["en"]: a["ko"] for a in AGENTS.values() if isinstance(a, dict) and a.get("en")}
 
@@ -179,9 +187,10 @@ class PatchNotes(commands.Cog):
 
     # -------------------------- 채널·역할 --------------------------
     def channel(self, game_key: str) -> discord.TextChannel | None:
-        """그 게임 패치노트를 올릴 채널(그 게임 패널을 박은 채널). 패널이 없으면 None."""
+        """그 게임 패치노트를 올릴 채널: `/패널`로 박은 채널 → 없으면 `DEFAULT_CHANNELS` → 그래도 없으면 None."""
         panel = settings_store.get_setting(KEY_PANEL.format(game_key)) or {}
-        ch = self.bot.get_channel(int(panel["channel"])) if panel.get("channel") else None
+        cid = panel.get("channel") or DEFAULT_CHANNELS.get(game_key)
+        ch = self.bot.get_channel(int(cid)) if cid else None
         return ch if isinstance(ch, discord.TextChannel) else None
 
     async def role(self, guild: discord.Guild, game_key: str, *, create: bool) -> discord.Role | None:
