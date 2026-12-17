@@ -97,13 +97,17 @@ def collect_sync(key: str) -> dict:
     done = set(doc.get("done") or [])
     tot = {**_empty(), **(doc.get("tot") or {})}
     comp = list(doc.get("comp") or [])
+    # 🪪 아이디를 바꾼 사람의 옛 이름 경기도(2026-12-17). `split_key`는 소문자지만 `_game_row`는 `key`로만 비교해요.
+    name, tag = match_store.split_key(key)
+    owner, puuid = match_store.owner_query_sync(name, tag)
     new_docs = list(match_store._matches.find(
-        {"riots": key, "mode": {"$in": sorted(match_highlights.ROUND_MODES)}, "_id": {"$nin": list(done)}},
+        {**owner, "mode": {"$in": sorted(match_highlights.ROUND_MODES)}, "_id": {"$nin": list(done)}},
         {"summary": 1}).sort("at", -1).limit(MAX_NEW))
     if new_docs:
         for i in range(0, len(new_docs), BATCH):
             chunk = new_docs[i:i + BATCH]
-            for d, m in zip(chunk, match_store._with_details_sync([d["summary"] for d in chunk])):
+            summaries = match_store.align([d["summary"] for d in chunk], name, tag, puuid)
+            for d, m in zip(chunk, match_store._with_details_sync(summaries)):
                 done.add(d["_id"])
                 row = _game_row(m, key)
                 if row is None:

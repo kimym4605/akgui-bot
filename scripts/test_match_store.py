@@ -295,6 +295,28 @@ if USE_DB:
         check("📈 최신순으로 읽는다", [h["change"] for h in rr] == [15, -20, 10], rr)
         stats = match_store.stats_sync()
         check("점검 숫자", stats["matches"]["count"] == 17 and stats["detail"]["count"] == 17, stats)
+
+        # 🪪 아이디를 바꾼 사람(2026-12-17): 옛 이름으로 저장된 경기를 새 이름으로 꺼내요.
+        match_store._puuid_cache.clear()
+        olds = [make_match(f"r{i}", "competitive", 20, start=T0 + i * 3600, name="옛 이름", tag="OLD")
+                for i in range(3)]
+        for m in olds:
+            for p in m["players"]["all_players"]:
+                if p["puuid"] == "p-me":
+                    p["puuid"] = "p-ren"
+        asyncio.run(match_store.ingest(olds))
+        got = asyncio.run(match_store.load_for_report("새 이름", "NEW", 10))
+        check("🪪 puuid를 모르면 새 이름으로는 못 찾음(예전 그대로)", got["competitive"] == [], len(got["competitive"]))
+        asyncio.run(match_store.save_mmr({"account": {"name": "새 이름", "tag": "NEW", "puuid": "p-ren"},
+                                          "current": {"tier": {"id": 15, "name": "Platinum 1"}, "rr": 0}}))
+        check("🪪 랭크 응답에서 이름→puuid를 기억", match_store._ids.find_one({"_id": "새 이름#new"})["puuid"] == "p-ren")
+        match_store._puuid_cache.clear()           # 봇을 다시 켠 것처럼 — DB에서 다시 읽어요
+        got = asyncio.run(match_store.load_for_report("새 이름", "NEW", 10))
+        st = rank_cog.aggregate_match_stats(got["competitive"], "새 이름", "NEW")
+        check("🪪 옛 이름 경기 3판을 새 이름으로 꺼내 /전적 집계", st is not None and st["matches_counted"] == 3,
+              st and st["matches_counted"])
+        q, pid = match_store.owner_query_sync("새 이름", "NEW")
+        check("🪪 저장소 찾기 조건에 puuid", pid == "p-ren" and match_store._matches.count_documents(q) == 3, q)
     finally:
         match_store._db.client.drop_database("agwi_match_store_test")
 else:

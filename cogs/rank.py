@@ -1372,6 +1372,11 @@ class Rank(commands.Cog):
             if usable:
                 comp_matches = (comp_payload.get("data") or []) if comp_status == 200 else []
                 normal_matches = (normal_payload.get("data") or []) if normal_status == 200 else []
+                # 🪪 아이디를 바꾼 사람(2026-12-17): 경기 안엔 그 판 때 이름이 남아 있어서 이름으로는 '나'를
+                #    못 찾아요("최근 경기 기록을 찾지 못했어요"). 랭크 응답의 puuid로 그 칸 이름을 맞춰요.
+                my_puuid = ((mmr_payload["data"] or {}).get("account") or {}).get("puuid")
+                comp_matches = await match_store.align_fetched(comp_matches, 닉네임, 태그, my_puuid)
+                normal_matches = await match_store.align_fetched(normal_matches, 닉네임, 태그, my_puuid)
                 report = await self._build_report(
                     interaction, 닉네임, 태그, mode=mode, match_count=match_count,
                     mmr_data=mmr_payload["data"] or {}, comp_matches=comp_matches, normal_matches=normal_matches,

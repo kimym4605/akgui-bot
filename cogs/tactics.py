@@ -873,7 +873,9 @@ class Tactics(commands.Cog):
             return [], "경기 기록을 못 받아왔어요. 잠시 뒤 다시 해 주세요."
         ms = await tactics.maps(self.session)
         out = []
-        for match in (payload or {}).get("data") or []:
+        # 🪪 아이디를 바꾼 사람도 바꾸기 전 판에서 '나'를 찾게(2026-12-17, `utils/match_store.py` 참고)
+        from utils import match_store
+        for match in await match_store.align_fetched((payload or {}).get("data") or [], name, tag):
             if not isinstance(match, dict):
                 continue
             summary = tactics_match.summarize(match, name, tag)

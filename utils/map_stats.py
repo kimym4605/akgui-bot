@@ -110,10 +110,11 @@ def text(s: dict | None, mode_label: str = "경쟁전") -> str | None:
 
 def _load_sync(name: str, tag: str, modes: list[str]) -> list:
     since = datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS)
+    owner, puuid = match_store.owner_query_sync(name, tag)   # 🪪 아이디를 바꾼 사람도(2026-12-17)
     docs = match_store._matches.find(
-        {"riots": match_store.riot_key(name, tag), "mode": {"$in": modes}, "at": {"$gte": since}},
+        {**owner, "mode": {"$in": modes}, "at": {"$gte": since}},
         {"summary": 1}).sort("at", -1).limit(LIMIT)
-    return match_store._with_details_sync([d["summary"] for d in docs])
+    return match_store._with_details_sync(match_store.align([d["summary"] for d in docs], name, tag, puuid))
 
 
 async def field_text(name: str, tag: str, unrated_only: bool = False) -> str | None:

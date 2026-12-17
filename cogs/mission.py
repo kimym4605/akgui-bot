@@ -468,7 +468,11 @@ class Mission(commands.Cog):
             log.info("전적 조회 실패 (%s#%s region=%s status=%s)", name, tag, region, status)
             return None, status
 
-        return [m for m in (payload.get("data") or []) if m], status
+        # 🪪 아이디를 바꾼 사람(2026-12-17): 바꾸기 전 판은 경기 안에 옛 이름이라, 이름으로 '나'를 찾는
+        #    미션 판정·🔔 경기 알림이 그 판을 못 봐요. 그 계정 칸 이름을 지금 이름으로 맞춰 둬요.
+        from utils import match_store
+        matches = [m for m in (payload.get("data") or []) if m]
+        return await match_store.align_fetched(matches, name, tag), status
 
     async def _check_valorant(self, user_id: int, keys: list[str], channel) -> str | None:
         """🔔 경기 알림을 올리고, `keys`에 든 발로란트 미션을 **오늘** 전적으로 판정해요.

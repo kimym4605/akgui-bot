@@ -280,11 +280,13 @@ def _agent_plays_sync(agent_ens: list[str], accounts: dict[str, int], days: int)
     per: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
     if want and keys:
         since = datetime.now(timezone.utc) - timedelta(days=days)
-        q = {"at": {"$gte": since}, "riots": {"$in": sorted(keys)}, "mode": {"$nin": sorted(AGENT_SKIP_MODES)}}
+        owners, names = match_store.owners_query_sync(keys)   # 🪪 아이디를 바꾼 사람도(2026-12-17)
+        q = {**owners, "at": {"$gte": since}, "mode": {"$nin": sorted(AGENT_SKIP_MODES)}}
         proj = {"summary.players.all_players.name": 1, "summary.players.all_players.tag": 1,
-                "summary.players.all_players.character": 1}
+                "summary.players.all_players.character": 1, "summary.players.all_players.puuid": 1}
         for doc in match_store._matches.find(q, proj):
-            for p in (((doc.get("summary") or {}).get("players") or {}).get("all_players") or []):
+            summary = match_store.rename_players(doc.get("summary") or {}, names)
+            for p in ((summary.get("players") or {}).get("all_players") or []):
                 if not isinstance(p, dict):
                     continue
                 uid = accounts.get(match_store.riot_key(p.get("name") or "", p.get("tag") or ""))

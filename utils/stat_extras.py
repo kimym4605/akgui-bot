@@ -326,10 +326,11 @@ def manner_text(r: dict) -> str | None:
 # ---------------------------------------------------------------------------
 def _load_sync(name: str, tag: str, modes: list[str], details: bool) -> list:
     since = datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS)
+    owner, puuid = match_store.owner_query_sync(name, tag)   # 🪪 아이디를 바꾼 사람도(2026-12-17)
     docs = match_store._matches.find(
-        {"riots": match_store.riot_key(name, tag), "mode": {"$in": modes}, "at": {"$gte": since}},
+        {**owner, "mode": {"$in": modes}, "at": {"$gte": since}},
         {"summary": 1}).sort("at", -1).limit(LIMIT)
-    summaries = [d["summary"] for d in docs]
+    summaries = match_store.align([d["summary"] for d in docs], name, tag, puuid)
     return match_store._with_details_sync(summaries) if details else summaries
 
 

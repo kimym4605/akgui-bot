@@ -20,6 +20,9 @@ os.environ["MONGODB_DB_NAME"] = "agwi_week_records_test"
 
 from utils import week_records as wr  # noqa: E402
 
+# 🪪 이름→puuid 조회도 가짜로(2026-12-17) — 이 테스트는 DB 없이 돌아요.
+wr.match_store.puuids_for_keys_sync = lambda keys: {}
+
 failures = []
 
 

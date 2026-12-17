@@ -146,9 +146,11 @@ def collect_sync(keys: set[str] | None, start: datetime, end: datetime | None = 
                     if key in keys:
                         people[key].update(group_counts(wk) if per_group else wk)
 
+    # 🪪 아이디를 바꾼 사람은 옛 이름 경기도 지금 이름으로 세요(2026-12-17).
+    names = match_store.owners_query_sync(keys)[1] if keys else {}
     batch: list = []
     for doc in match_store._matches.find(q, {"summary": 1}):
-        batch.append(doc["summary"])
+        batch.append(match_store.rename_players(doc["summary"], names))
         if len(batch) >= BATCH:
             tally(batch)
             batch = []

@@ -78,8 +78,11 @@ def _tally(summaries, keys: set[str] | None) -> dict[tuple[str, str], list[int]]
 # /전적 — 이 계정과 함께한 사람
 # ------------------------------------------------------------------
 def _partners_sync(me: str, keys: set[str], since: datetime) -> list[dict]:
-    docs = match_store._matches.find({"riots": me, "at": {"$gte": since}}, {"summary": 1})
-    tally = _tally((d["summary"] for d in docs), keys | {me})
+    # 🪪 아이디를 바꾼 사람의 옛 이름 경기도(2026-12-17) — 나는 이름 또는 puuid로 찾고, 모두 지금 이름으로 맞춰요.
+    owner, _ = match_store.owner_query_sync(*match_store.split_key(me))
+    _, names = match_store.owners_query_sync(keys | {me})
+    docs = match_store._matches.find({**owner, "at": {"$gte": since}}, {"summary": 1})
+    tally = _tally((match_store.rename_players(d["summary"], names) for d in docs), keys | {me})
     rows = []
     for (a, b), (games, wins) in tally.items():
         if me not in (a, b):
@@ -126,9 +129,9 @@ def week_bounds(week: str) -> tuple[datetime, datetime]:
 
 
 def _week_pairs_sync(keys: set[str], start: datetime, end: datetime) -> list[dict]:
-    docs = match_store._matches.find({"riots": {"$in": list(keys)}, "at": {"$gte": start, "$lt": end}},
-                                     {"summary": 1})
-    tally = _tally((d["summary"] for d in docs), keys)
+    owners, names = match_store.owners_query_sync(keys)   # 🪪 아이디를 바꾼 사람도(2026-12-17)
+    docs = match_store._matches.find({**owners, "at": {"$gte": start, "$lt": end}}, {"summary": 1})
+    tally = _tally((match_store.rename_players(d["summary"], names) for d in docs), keys)
     return [{"a": a, "b": b, "games": g, "wins": w} for (a, b), (g, w) in tally.items()]
 
 

@@ -84,6 +84,10 @@ class MatchMapButton(discord.ui.DynamicItem[discord.ui.Button],
         if not match.get("kills"):
             return "이 경기는 킬 기록이 저장돼 있지 않아요. (오래돼서 지워졌어요)"
         name, tag = acc
+        # 🪪 아이디를 바꾸기 전 경기면 경기 안엔 옛 이름이에요 — 그 칸을 지금 이름으로 맞춰요(2026-12-17).
+        puuid = await match_store.puuid_of(name, tag)
+        if puuid:
+            match = match_store.rename_players(match, {puuid: (name, tag)})
         async with aiohttp.ClientSession() as session:
             made = await match_map.make(session, match, name, tag)
         if made is None:

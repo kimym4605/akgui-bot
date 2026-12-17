@@ -35,8 +35,22 @@
   (`player_locations_on_*` — 가장 커요. 🎞️ 2026-12-15부터는 `val_match_pos`에 따로, 더 짧게 보관해요). 죽은 위치(`victim_death_location`)와
   설치 위치(`plant_location`)는 남겨요 — 히트맵은 그걸로 그려요.
 - 계정 찾기는 `riots`(소문자 `이름#태그`)로 해요. 등록 정보(`riot_account_store`)가 이름·태그만
-  들고 있어서예요. 이름을 바꾸면 옛 경기는 옛 이름으로 남아요 — 그래서 `puuids`도 같이 적어
-  둬요(나중에 계정 고유 ID로 옮길 때 쓰려고).
+  들고 있어서예요. 이름을 바꾸면 옛 경기는 옛 이름으로 남아요 — 그래서 `puuids`도 같이 적어 둬요.
+
+## 🪪 라이엇 아이디를 바꾼 사람 (2026-12-17)
+
+**경기 기록엔 그 판을 할 때의 이름이 박혀 있어요.** 2026-12-17 신고: `언니 연하녀 어때요#010` →
+`뜨르므즈 므르그#싫은뒈`로 바꾼 사람이 `/전적`에서 "최근 경기 기록을 찾지 못했어요"만 봤어요.
+HenrikDev는 새 이름으로 물어도 그 계정 경기를 잘 주는데, 경기 안의 선수 이름은 전부 옛 이름이라
+**이름으로 '나'를 찾는 곳**(`/전적` 집계·하이라이트·히트맵·업적·듀오·미션…)이 다 헛돌았어요.
+
+그래서 이름 대신 **계정 고유 ID(puuid)** 로 '나'를 찾아요. 방법은 하나예요 — 경기를 읽는 쪽이
+`align`·`rename_players`로 **그 사람 칸의 이름을 지금 이름으로 맞춘 복사본**을 받아요. 그러면
+이름으로 찾는 기존 코드(수십 군데)를 안 고쳐도 돼요. 킬 기록은 원래 puuid로 따라가요.
+
+- 이름 → puuid는 `val_ids`에 기억해요(`remember_puuid_sync`). 랭크 응답(`v3/mmr`에 puuid가 있어요)과
+  `align_fetched`(그 이름으로 받아 온 경기 목록)에서 배워요. 없으면 `val_mmr`도 봐요.
+- 저장소에서 꺼낼 땐 `owner_query_sync`/`owners_query_sync`로 **이름 또는 puuid**로 찾아요.
 
 ## 실패해도 아무것도 막지 않아요
 
@@ -63,6 +77,7 @@ _detail = _db["val_match_detail"]
 _mmr = _db["val_mmr"]
 _rr = _db["val_rr"]          # 📈 경기마다 RR 변화 (v1 mmr-history, 2026-12-14)
 _pos = _db["val_match_pos"]  # 🎞️ 킬 순간 전원 위치 (라운드 다시 보기, 2026-12-15)
+_ids = _db["val_ids"]        # 🪪 이름#태그 → 계정 고유 ID(puuid) (아이디 바꾼 사람, 2026-12-17)
 
 # 라운드·킬 상세 보관 기간. 경기 요약(`val_matches`)은 계속 둬요.
 # 하루 30경기 × 15KB × 120일 ≈ 54MB. Atlas 용량을 보고 늘리거나 줄여요.
@@ -89,6 +104,167 @@ _tasks: set[asyncio.Task] = set()
 def riot_key(name: str, tag: str) -> str:
     """계정 찾기 열쇠. `/전적`의 이름 비교(`_extract_player_match_stats`)처럼 대소문자를 안 가려요."""
     return f"{(name or '').strip()}#{(tag or '').strip()}".lower()
+
+
+# ------------------------------------------------------------------
+# 🪪 계정 고유 ID(puuid) — 아이디를 바꾼 사람 (모듈 설명 참고)
+# ------------------------------------------------------------------
+_puuid_cache: dict[str, str] = {}   # riot_key → puuid (찾은 것만. 없는 건 매번 DB에 물어요)
+
+
+def split_key(key: str) -> tuple[str, str]:
+    """`riot_key` → (이름, 태그). 소문자예요 — 비교용으로만 써요."""
+    name, _, tag = (key or "").rpartition("#")
+    return name, tag
+
+
+def remember_puuid_sync(name: str, tag: str, puuid: str | None) -> None:
+    """이 이름의 지금 주인을 기억해요. 같은 값이면 DB에 안 써요."""
+    key = riot_key(name, tag)
+    if not puuid or key == "#" or _puuid_cache.get(key) == puuid:
+        return
+    _puuid_cache[key] = puuid
+    _ids.update_one({"_id": key}, {"$set": {"puuid": puuid, "at": datetime.now(timezone.utc)}}, upsert=True)
+
+
+def puuids_for_keys_sync(keys) -> dict[str, str]:
+    """`{riot_key: puuid}` — 아는 것만. `val_ids`를 먼저, 없으면 `val_mmr`(랭크를 받아 둔 계정)을 봐요."""
+    want = {k for k in keys if k and k != "#"}
+    out = {k: _puuid_cache[k] for k in want if k in _puuid_cache}
+    for col in (_ids, _mmr):
+        missing = want - set(out)
+        if not missing:
+            break
+        for d in col.find({"_id": {"$in": sorted(missing)}, "puuid": {"$type": "string"}}, {"puuid": 1}):
+            out[d["_id"]] = _puuid_cache[d["_id"]] = d["puuid"]
+    return out
+
+
+def puuid_of_sync(name: str, tag: str) -> str | None:
+    key = riot_key(name, tag)
+    return puuids_for_keys_sync([key]).get(key)
+
+
+async def puuid_of(name: str, tag: str) -> str | None:
+    """모르거나 실패하면 None — 부르는 쪽은 예전처럼 이름으로만 찾게 돼요."""
+    try:
+        return await asyncio.to_thread(puuid_of_sync, name, tag)
+    except Exception:  # noqa: BLE001
+        log.warning("🪪 puuid 찾기 실패 (%s#%s)", name, tag, exc_info=True)
+        return None
+
+
+def rename_players(match: dict, names: dict) -> dict:
+    """경기 안에서 `names`(`{puuid: (이름, 태그)}`)에 든 사람 칸의 이름을 **지금 이름**으로 맞춘 복사본.
+
+    🚨 원본은 안 바꿔요 — henrik_api 캐시가 같은 객체를 1분간 다른 호출에 다시 내줘요.
+    바꿀 게 없으면 원본을 그대로 돌려줘요. 그 판에 이미 그 이름인 사람이 있으면 안 건드려요."""
+    if not names or not isinstance(match, dict) or not isinstance(match.get("players"), dict):
+        return match
+    players = match["players"]
+    all_p = [p for p in (players.get("all_players") or []) if isinstance(p, dict)]
+    present = {riot_key(p.get("name"), p.get("tag")) for p in all_p}
+    changed = {}
+    for p in all_p:
+        want = names.get(p.get("puuid"))
+        if want and riot_key(*want) not in present:
+            changed[p["puuid"]] = want
+    if not changed:
+        return match
+
+    def fix(lst):
+        return [{**p, "name": changed[p["puuid"]][0], "tag": changed[p["puuid"]][1]}
+                if isinstance(p, dict) and p.get("puuid") in changed else p for p in lst]
+
+    return {**match, "players": {k: fix(v) if isinstance(v, list) else v for k, v in players.items()}}
+
+
+def align(matches, name: str, tag: str, puuid: str | None) -> list:
+    """경기 목록에서 이 계정(`puuid`) 칸의 이름을 `name#tag`로 맞춘 목록. `puuid`가 없으면 그대로."""
+    if not puuid:
+        return list(matches or [])
+    return [rename_players(m, {puuid: (name, tag)}) for m in matches or []]
+
+
+def puuid_from_matches(matches, name: str, tag: str, hint: str | None = None) -> str | None:
+    """**이 계정 이름으로 받아 온** 경기 목록에서 이 계정의 puuid.
+
+    1. 이름이 같은 선수가 있으면 그 사람(가장 확실해요).
+    2. 없으면(아이디를 바꿈) `hint`·기억해 둔 값 — 단 **모든 판에 나온 사람**이어야 해요.
+    3. 그것도 없으면 모든 판에 나온 사람이 딱 한 명일 때 그 사람(듀오로만 했으면 둘이라 못 정해요)."""
+    key = riot_key(name, tag)
+    common: set | None = None
+    for m in matches or []:
+        ps = [p for p in ((m.get("players") or {}).get("all_players") or [])
+              if isinstance(p, dict) and p.get("puuid")] if isinstance(m, dict) else []
+        for p in ps:
+            if riot_key(p.get("name"), p.get("tag")) == key:
+                return p["puuid"]
+        if ps:
+            ids = {p["puuid"] for p in ps}
+            common = ids if common is None else common & ids
+    if not common:
+        return None
+    for cand in (hint, _puuid_cache.get(key)):
+        if cand and cand in common:
+            return cand
+    known = puuid_of_sync(name, tag)
+    if known and known in common:
+        return known
+    if len(common) == 1 and len(matches) >= 2:
+        return next(iter(common))
+    return None
+
+
+def _align_fetched_sync(matches: list, name: str, tag: str, hint: str | None) -> list:
+    puuid = puuid_from_matches(matches, name, tag, hint)
+    if puuid:
+        remember_puuid_sync(name, tag, puuid)
+    return align(matches, name, tag, puuid)
+
+
+async def align_fetched(matches, name: str, tag: str, puuid: str | None = None) -> list:
+    """HenrikDev에서 **이 계정 이름으로** 받아 온 경기 목록 → 이 계정 칸을 지금 이름으로 맞춘 목록.
+
+    `puuid`를 알면(랭크 응답) 넘겨요. 실패하면 받은 목록 그대로예요(예전처럼 이름으로만 찾아요)."""
+    matches = list(matches or [])
+    if not matches:
+        return matches
+    try:
+        return await asyncio.to_thread(_align_fetched_sync, matches, name, tag, puuid)
+    except Exception:  # noqa: BLE001
+        log.warning("🪪 경기 이름 맞추기 실패 (%s#%s)", name, tag, exc_info=True)
+        return matches
+
+
+def _safe_lookup(fn, default):
+    """🚨 puuid 조회는 덤이에요 — 실패해도 예전처럼 이름으로만 찾게 하고, 본 기능(듀오·주간 기록…)은 그대로 가요."""
+    try:
+        return fn()
+    except Exception:  # noqa: BLE001
+        log.warning("🪪 puuid 조회 실패 — 이름으로만 찾아요", exc_info=True)
+        return default
+
+
+def owner_query_sync(name: str, tag: str) -> tuple[dict, str | None]:
+    """`val_matches`에서 이 계정 경기를 찾는 조건과 puuid. 꺼낸 요약은 `align(…, puuid)`으로 맞춰요."""
+    key = riot_key(name, tag)
+    puuid = _safe_lookup(lambda: puuid_of_sync(name, tag), None)
+    if puuid:
+        return {"$or": [{"riots": key}, {"puuids": puuid}]}, puuid
+    return {"riots": key}, None
+
+
+def owners_query_sync(keys) -> tuple[dict, dict]:
+    """여러 계정(`riot_key`들) 경기를 찾는 조건과 `rename_players`에 넘길 `{puuid: (이름, 태그)}`.
+
+    이름은 `riot_key`에서 나눠서 소문자예요 — 받는 쪽(듀오·주간 기록·칭호)은 `riot_key`로만 비교해요."""
+    keys = sorted({k for k in keys if k})
+    found = _safe_lookup(lambda: puuids_for_keys_sync(keys), {})
+    names = {p: split_key(k) for k, p in found.items()}
+    if found:
+        return {"$or": [{"riots": {"$in": keys}}, {"puuids": {"$in": sorted(set(found.values()))}}]}, names
+    return {"riots": {"$in": keys}}, names
 
 
 def _ensure_indexes():
@@ -360,6 +536,8 @@ def _save_mmr_sync(data: dict) -> bool:
         }},
         upsert=True,
     )
+    # 🪪 랭크 응답엔 지금 이름과 puuid가 같이 와요 — 아이디를 바꿔도 여기서 바로 배워요.
+    remember_puuid_sync(acc["name"], acc["tag"], acc.get("puuid"))
     return True
 
 
@@ -445,13 +623,14 @@ def on_response(path: str, payload) -> None:
 def _load_sync(name: str, tag: str, limit: int) -> dict:
     _ensure_indexes()
     key = riot_key(name, tag)
+    owner, puuid = owner_query_sync(name, tag)      # 🪪 옛 이름으로 한 판도
     out: dict = {"last_at": None}
     for mode in ("competitive", "unrated"):
         docs = list(
-            _matches.find({"riots": key, "mode": mode}, {"summary": 1, "at": 1})
+            _matches.find({**owner, "mode": mode}, {"summary": 1, "at": 1})
             .sort("at", -1).limit(limit)
         )
-        out[mode] = [d["summary"] for d in docs]
+        out[mode] = align([d["summary"] for d in docs], name, tag, puuid)
         if docs:
             at = docs[0]["at"]
             if at.tzinfo is None:

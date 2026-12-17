@@ -69,14 +69,15 @@ def tally_match(match: dict, keys: set[str], totals: dict) -> None:
 
 def _collect_sync(keys: set[str], start, end) -> dict:
     totals: dict = defaultdict(_empty)
+    owners, names = match_store.owners_query_sync(keys)   # 🪪 아이디를 바꾼 사람도(2026-12-17)
     cursor = match_store._matches.find(
-        {"riots": {"$in": list(keys)}, "at": {"$gte": start, "$lt": end},
+        {**owners, "at": {"$gte": start, "$lt": end},
          "mode": {"$in": sorted(match_highlights.ROUND_MODES)}},
         {"summary": 1},
     )
     batch: list = []
     for doc in cursor:
-        batch.append(doc["summary"])
+        batch.append(match_store.rename_players(doc["summary"], names))
         if len(batch) >= BATCH:
             for m in match_store._with_details_sync(batch):
                 tally_match(m, keys, totals)
