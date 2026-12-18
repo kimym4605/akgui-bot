@@ -39,8 +39,7 @@ TARGET_COGS = ["attendance", "achievement", "team", "rank", "betting", "mission"
                "weekly_banner",
                # ✅ 2026-11-24 신설. 🧩 발로들 (매일 퍼즐, 상설 패널)
                "balodle",
-               # ✅ 2026-11-25 신설. 🤝 서버 공동 목표 (상설 패널)
-               "server_goal",
+               # 🤝 서버 공동 목표(2026-11-25)는 2026-12-19에 접었어요 — 5주 중 4주 0칸, 아무도 안 챙겨 봄
                # ✅ 2026-11-25 신설. 🗺️ 웹 전술판 (봇 안 웹 서버)
                "tactics",
                # ✅ 2026-12-05 신설. 📣 파티 구인 (명령어 없음, /패널로 박는 패널)
@@ -69,8 +68,6 @@ NEW_COMMANDS = {"프로필", "업적", "내전전적", "주간랭킹", "내전�
                 "칭호아이콘",
                 # ✅ 2026-11-24 🧩 발로들
                 "발로들",
-                # ✅ 2026-11-25 🤝 서버 공동 목표
-                "공동목표",
                 # ✅ 2026-11-25 🗺️ 웹 전술판. 🚨 명령어는 이것 하나뿐이에요 — 내 작전판·패널 박기는 `/작전판` 메뉴 버튼.
                 #    (2026-11-26: 명령어 2개를 더했다가 전역 100개 한도를 넘어 운영 봇이 꺼졌어요. 맨 아래 한도 검사 참고)
                 "작전판",
@@ -235,7 +232,6 @@ async def main():
         "🎣 낚시": ["akgui:fish:cast", "akgui:fish:cast_all"],
         "🧩 발로들": ["akgui:balodle:open:agent", "akgui:balodle:open:ability",
                    "akgui:balodle:open:map", "akgui:balodle:stats", "akgui:balodle:notify"],
-        "🤝 공동 목표": ["akgui:goal:me"],
         "🗺️ 작전판": ["akgui:tac:new", "akgui:tac:mine", "akgui:tac:lib", "akgui:tac:match"],
     }
     for label, want in PANELS.items():
