@@ -26,6 +26,8 @@ import asyncio
 import io
 import os
 import random
+import re
+import time
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -58,6 +60,9 @@ PLAYLIST_PROBE_OPTIONS = {
     "no_warnings": True,
     "extract_flat": "in_playlist",
     "noplaylist": False,  # 링크가 재생목록이면 전체 항목을 훑어볼 수 있게 허용해요.
+    # 🛡️ 링크가 영상 하나면 이 결과의 재생 주소를 그대로 써요(2026-12-18) — 그러려면 소리 형식을
+    #    여기서 골라둬야 해요(안 고르면 영상+소리 합본이라 info["url"]이 비어요).
+    "format": "bestaudio/best",
 }
 FFMPEG_BEFORE_OPTIONS = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
 FFMPEG_OPTIONS = "-vn"
@@ -102,6 +107,7 @@ class ChunkedHTTPReader(io.RawIOBase):
         self.buf = b""
         self.eof = False
         self._closed = False
+        self.failed = False   # 재시도까지 다 실패해서 멈췄으면 True(곡 끝/스킵과 구분)
 
     def readable(self) -> bool:
         return True
@@ -139,6 +145,7 @@ class ChunkedHTTPReader(io.RawIOBase):
                 last_exc = e
             time.sleep(0.5 * (attempt + 1))
         log.warning(f"🎤 스트림 구간 받기 실패({self.pos}바이트 지점): {last_exc}")
+        self.failed = True
         self.eof = True
         return b""
 
@@ -279,6 +286,71 @@ def _entry_thumbnail(entry: dict) -> str | None:
     return thumbnails[-1]["url"] if thumbnails else None
 
 
+# ============================================================
+# 🛡️ 2026-12-18 유튜브 봇 차단 대책 — 노래방 채팅에 10분 동안 ⚠️ 오류 10번
+#   (`Sign in to confirm you're not a bot`). 첫 곡부터 막혔고, 대기열에 넣을 땐 됐다가
+#   **틀 때 다시 물어보다** 막힌 곡이 3번이었어요. 사람들은 같은 링크를 계속 다시 넣었고,
+#   그게 유튜브를 더 자극했어요.
+#   ① 넣을 때 받은 재생 주소를 곡에 저장해 두고, 만료 전이면 틀 때 다시 묻지 않아요.
+#   ② 차단되면 2분 동안 유튜브에 아무것도 묻지 않고, 대기열은 그대로 둔 채 2분 뒤 자동으로
+#      다시 틀어봐요(최대 3번). 영어 원문 대신 한국어 한 줄로 알려요.
+# ============================================================
+YT_BLOCK_COOLDOWN_SECONDS = 120   # 차단되면 이만큼 유튜브에 묻지 않아요
+YT_BLOCK_AUTO_RETRIES = 3         # 차단으로 멈춘 대기열을 자동으로 다시 틀어보는 횟수
+STREAM_SAFETY_SECONDS = 600       # 저장한 재생 주소가 곡 길이 + 이만큼 남아 있어야 그대로 써요
+STREAM_DEFAULT_TTL = 3600         # 주소에 만료 시각이 없으면 받은 뒤 이만큼만 믿어요
+
+_EXPIRE_RE = re.compile(r"[/?&]expire[=/](\d{9,})")
+
+
+def _is_bot_block(e: object) -> bool:
+    """유튜브가 '로봇 아닌지 로그인해서 확인하라'며 막은 오류인지."""
+    low = str(e).lower()
+    return "not a bot" in low and "sign in" in low
+
+
+def _friendly_error(e: object) -> str:
+    """yt-dlp 영어 오류를 사람이 읽을 한 줄로."""
+    if _is_bot_block(e):
+        return f"유튜브가 봇 서버를 잠깐 막았어요. {YT_BLOCK_COOLDOWN_SECONDS // 60}분쯤 뒤에 다시 해주세요."
+    text = str(e)
+    low = text.lower()
+    if "members" in low and ("join this channel" in low or "members-only" in low or "channel's members" in low):
+        return "채널 멤버십 전용 영상이라 틀 수 없어요."
+    if "private video" in low:
+        return "비공개 영상이라 틀 수 없어요."
+    if "confirm your age" in low or "age-restricted" in low or "inappropriate for some users" in low:
+        return "연령 제한 영상이라 틀 수 없어요."
+    if "video unavailable" in low or "not available" in low:
+        return "볼 수 없는 영상이에요. (삭제됐거나 지역 제한)"
+    line = text.strip().splitlines()[0] if text.strip() else type(e).__name__
+    line = re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?([\w-]+:\s*)?", "", line)
+    return line[:150]
+
+
+def _stream_expiry(url: str, now: float | None = None) -> float:
+    """googlevideo 주소의 `expire=` (HLS는 `/expire/…/`) 값. 없으면 지금부터 1시간."""
+    m = _EXPIRE_RE.search(url)
+    if m:
+        return float(m.group(1))
+    return (now if now is not None else time.time()) + STREAM_DEFAULT_TTL
+
+
+def _stream_from_info(info: dict) -> dict | None:
+    """yt-dlp 결과에서 재생에 필요한 것만 떼어 둬요. 재생 주소가 없으면 None."""
+    if not isinstance(info, dict) or info.get("_type", "video") != "video" or not info.get("format_id"):
+        return None   # 덜 풀린 결과(_type=url)의 "url"은 영상 페이지 주소라 재생 주소가 아니에요
+    url = info.get("url")
+    if not url:
+        return None
+    return {
+        "url": url,
+        "headers": dict(info.get("http_headers") or {}),
+        "protocol": str(info.get("protocol") or "https"),
+        "expires": _stream_expiry(url),
+    }
+
+
 def _format_duration(seconds: int | None) -> str:
     if not seconds:
         return "?"
@@ -381,6 +453,18 @@ class Track:
     duration: int | None
     requester_name: str
     thumbnail: str | None = None
+    # 🛡️ 넣을 때 받은 재생 주소(_stream_from_info). 만료 전이면 틀 때 유튜브에 다시 묻지 않아요.
+    stream: dict | None = field(default=None, repr=False)
+    # 저장한 주소로 틀었는데 첫 소리도 못 받았을 때 새 주소로 한 번만 다시 틀어요.
+    stream_retried: bool = False
+
+    def fresh_stream(self, now: float | None = None) -> dict | None:
+        """곡이 끝날 때까지 안 끊길 만큼 남은 저장 주소면 그걸, 아니면 None."""
+        if not self.stream:
+            return None
+        now = now if now is not None else time.time()
+        need = (self.duration or 600) + STREAM_SAFETY_SECONDS
+        return self.stream if self.stream["expires"] - now >= need else None
 
 
 # 반복 재생 모드예요. /반복 으로 바꿔요.
@@ -412,6 +496,9 @@ class GuildMusicState:
     stream_protocol: str = "https"                       # http/https만 구간 받기, m3u8 등은 ffmpeg 직접
     source: "TimedOpusSource | None" = None
     restart_at: float | None = None
+    # 🛡️ 유튜브 차단으로 멈춘 대기열을 자동으로 다시 틀어본 횟수 · 그 예약 작업
+    block_retries: int = 0
+    retry_task: asyncio.Task | None = None
 
 
 # ============================================================
@@ -495,10 +582,30 @@ class Music(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.states: dict[int, GuildMusicState] = {}
+        # 🛡️ 유튜브 차단은 서버(IP) 단위라 길드 상태가 아니라 봇 전체에 하나 둬요.
+        self.yt_blocked_until = 0.0
 
     # ============================================================
     # 헬퍼
     # ============================================================
+    def yt_block_wait(self) -> int:
+        """유튜브 차단 뒤 쉬는 중이면 남은 초, 아니면 0."""
+        return max(0, int(self.yt_blocked_until - time.time() + 0.999))
+
+    def _note_yt_block(self) -> None:
+        self.yt_blocked_until = time.time() + YT_BLOCK_COOLDOWN_SECONDS
+        log.warning(f"🛡️ 유튜브 봇 차단 — {YT_BLOCK_COOLDOWN_SECONDS}초 동안 유튜브에 묻지 않아요")
+
+    def _block_wait_text(self) -> str:
+        wait = self.yt_block_wait()
+        when = f"{wait}초" if wait < 60 else f"{(wait + 59) // 60}분"
+        return f"⏳ 유튜브가 봇 서버를 잠깐 막아서 쉬는 중이에요. **{when} 뒤에** 다시 해주세요."
+
+    async def _report_fail(self, send, prefix: str, e: Exception) -> None:
+        """불러오기/검색 실패를 한 줄로 알려요. 차단이면 쉬는 시간도 걸어요."""
+        if _is_bot_block(e):
+            self._note_yt_block()
+        await send(f"⚠️ {prefix}: {_friendly_error(e)}")
     def _get_state(self, guild_id: int) -> GuildMusicState:
         if guild_id not in self.states:
             self.states[guild_id] = GuildMusicState()
@@ -587,10 +694,21 @@ class Music(commands.Cog):
             )
             return
 
+        # 🛡️ 저장해 둔 주소로 틀었는데 소리를 하나도 못 받았으면(주소 만료·거부) 그 곡을
+        #    새 주소로 **한 번만** 다시 틀어요. /스킵이나 정상 종료는 reader.failed가 False예요.
+        retry_track = None
         if state.source is not None:
             summary = state.source.summary()
             if summary:
                 log.warning(summary)
+            reader = state.source.reader
+            if (reader is not None and reader.failed and state.source.frames == 0
+                    and state.current is not None and not state.current.stream_retried
+                    and state.restart_at is None):
+                retry_track = state.current
+                retry_track.stream_retried = True
+                retry_track.stream = None
+                log.warning(f"🎤 저장한 주소로 소리를 못 받아서 새로 받아 다시 틀어요: {retry_track.title[:40]}")
             state.source = None
 
         # 🔊 /음량으로 멈춘 거면 같은 곡을 그 위치부터 새 음량으로 이어 틀어요(대기열·반복은 그대로).
@@ -602,7 +720,9 @@ class Music(commands.Cog):
         # 방금 끝난 곡을 반복 설정에 따라 대기열에 돌려놔요. 큐가 비었는지 확인하기 **전에**
         # 해야, 마지막 곡이 끝나도 반복이 이어져요.
         previous = state.current
-        if previous is not None:
+        if retry_track is not None:
+            state.queue.appendleft(retry_track)   # 반복 설정과 상관없이 같은 곡을 바로 다시
+        elif previous is not None:
             if state.repeat_mode == REPEAT_ONE and not state.skip_repeat_once:
                 state.queue.appendleft(previous)  # 같은 곡을 바로 다시
             elif state.repeat_mode == REPEAT_ALL:
@@ -622,27 +742,98 @@ class Music(commands.Cog):
             track = state.queue.popleft()
             state.current = track
 
-            try:
-                info = await loop.run_in_executor(None, _extract_sync, track.webpage_url)
-                stream_url = info["url"]
-                state.stream_headers = dict(info.get("http_headers") or {})
-                state.stream_protocol = str(info.get("protocol") or "https")
-                break
-            except Exception as e:  # noqa: BLE001
-                log.warning(f"🎤 재생 준비 실패(건너뜀): {track.title[:40]} — {str(e)[:200]}")
-                if state.text_channel is not None:
-                    await state.text_channel.send(
-                        f"⚠️ **{track.title}** 재생 준비 중 오류가 나서 건너뛸게요. ({e})"
-                    )
+            stream = track.fresh_stream()
+            cached = stream is not None
+            if stream is None:
+                if self.yt_block_wait():
+                    # 쉬는 중엔 유튜브에 묻지 않고 바로 멈춰요(묻는 것 자체가 차단을 늘려요).
+                    await self._pause_for_yt_block(guild, state, track)
+                    return
+                try:
+                    info = await loop.run_in_executor(None, _extract_sync, track.webpage_url)
+                    stream = _stream_from_info(info)
+                    if stream is None:
+                        raise ValueError("재생 주소를 못 받았어요.")
+                    track.stream = stream
+                except Exception as e:  # noqa: BLE001
+                    if _is_bot_block(e):
+                        log.warning(f"🎤 재생 준비 중 유튜브 차단: {track.title[:40]}")
+                        self._note_yt_block()
+                        await self._pause_for_yt_block(guild, state, track)
+                        return
+                    log.warning(f"🎤 재생 준비 실패(건너뜀): {track.title[:40]} — {str(e)[:200]}")
+                    if state.text_channel is not None:
+                        await state.text_channel.send(
+                            f"⚠️ **{track.title}** — {_friendly_error(e)} 다음 곡으로 넘어갈게요."
+                        )
+                    continue
+            break
 
-        state.stream_url = stream_url
-        self._start_source(guild, state, track, stream_url)
-        log.info(f"🎶 재생 시작: {track.title[:40]} (남은 대기열 {len(state.queue)}곡)")
+        state.block_retries = 0
+        state.stream_url = stream["url"]
+        state.stream_headers = dict(stream["headers"])
+        state.stream_protocol = stream["protocol"]
+        self._start_source(guild, state, track, stream["url"])
+        log.info(f"🎶 재생 시작: {track.title[:40]} (남은 대기열 {len(state.queue)}곡"
+                 f"{', 저장한 주소' if cached else ''})")
         # 🔊 채널 이름 아래에 지금 곡(2026-12-09). 실패해도 재생엔 영향 없어요.
         await voice_status.set_status(voice_client.channel, f"🎵 {track.title}")
 
         if state.text_channel is not None:
             await state.text_channel.send(embed=_build_track_embed(track, status="🎶 지금 재생 중"))
+
+    async def _pause_for_yt_block(self, guild: discord.Guild, state: GuildMusicState, track: Track) -> None:
+        """🛡️ 유튜브가 막았을 때: 곡을 대기열 맨 앞에 되돌려 두고 멈춰요. 남은 곡을 줄줄이
+        건너뛰며 계속 묻지 않아요. 쉬는 시간이 끝나면 자동으로 다시 틀어봐요(최대 N번)."""
+        state.queue.appendleft(track)
+        state.current = None
+        voice_client = guild.voice_client
+        if voice_client is not None and voice_client.channel is not None:
+            await voice_status.set_status(voice_client.channel, None)
+
+        if state.block_retries < YT_BLOCK_AUTO_RETRIES:
+            state.block_retries += 1
+            wait = max(self.yt_block_wait(), 5)
+            if state.retry_task is not None and not state.retry_task.done():
+                state.retry_task.cancel()
+            state.retry_task = asyncio.create_task(self._retry_after_block(guild.id, state, wait))
+            log.warning(f"🛡️ 대기열 멈춤 — {wait}초 뒤 자동으로 다시 틀어봐요 "
+                        f"({state.block_retries}/{YT_BLOCK_AUTO_RETRIES}, 대기열 {len(state.queue)}곡)")
+            # 채팅은 처음 막혔을 때 한 번만(다시 시도할 때마다 알리면 또 도배예요).
+            if state.block_retries == 1 and state.text_channel is not None:
+                minutes = max(1, (wait + 59) // 60)
+                await state.text_channel.send(
+                    f"⏸️ 유튜브가 봇 서버를 잠깐 막아서 **{track.title}**을(를) 못 틀었어요. "
+                    f"대기열 {len(state.queue)}곡은 그대로 두고, **{minutes}분 뒤 자동으로 다시** 틀어볼게요."
+                )
+            return
+
+        log.warning(f"🛡️ 자동 재시도 {YT_BLOCK_AUTO_RETRIES}번 모두 막혀서 멈춰요 (대기열 {len(state.queue)}곡)")
+        state.block_retries = 0
+        if (state.retry_task is not None and not state.retry_task.done()
+                and state.retry_task is not asyncio.current_task()):
+            state.retry_task.cancel()
+        if state.text_channel is not None:
+            await state.text_channel.send(
+                "⏹️ 유튜브가 계속 막고 있어서 멈출게요. 조금 뒤 `/재생`으로 곡을 넣으면 "
+                "멈춘 곡부터 이어서 틀어요. (5분 동안 아무것도 안 틀면 봇은 나가요)"
+            )
+        self._schedule_idle_leave(guild)
+
+    async def _retry_after_block(self, guild_id: int, state: GuildMusicState, wait: int) -> None:
+        try:
+            await asyncio.sleep(wait)
+        except asyncio.CancelledError:
+            return
+        guild = self.bot.get_guild(guild_id)
+        # 그새 /정지·모두 퇴장으로 상태가 바뀌었거나, 누가 /재생으로 먼저 틀었으면 그만둬요.
+        if guild is None or self.states.get(guild_id) is not state:
+            return
+        vc = guild.voice_client
+        if vc is None or not vc.is_connected() or vc.is_playing() or vc.is_paused() or not state.queue:
+            return
+        log.info(f"🛡️ 차단 뒤 자동으로 다시 틀어봐요 ({state.block_retries}/{YT_BLOCK_AUTO_RETRIES})")
+        await self._play_next(guild)
 
     def _start_source(self, guild: discord.Guild, state: GuildMusicState, track: Track,
                       stream_url: str, *, start: float = 0.0) -> None:
@@ -705,22 +896,29 @@ class Music(commands.Cog):
         webpage_url: str,
         requester: discord.Member | None = None,
         notify=None,
+        info: dict | None = None,
     ):
         """검색/링크로 확정된 영상 하나를 대기열에 넣고, 필요하면 바로 재생을 시작해요.
 
-        `requester`·`notify`(interaction)는 🎯 '같이 노래 듣기' 미션 판정에만 써요."""
+        `requester`·`notify`(interaction)는 🎯 '같이 노래 듣기' 미션 판정에만 써요.
+        `info`: 링크 확인 때 이미 받은 yt-dlp 결과(있으면 유튜브에 다시 묻지 않아요)."""
         if await self._refuse_if_busy(guild, voice_channel, text_channel):
             return
         state = self._get_state(guild.id)
-        self._cancel_idle_timer(guild.id)
 
-        try:
-            loop = asyncio.get_running_loop()
-            info = await loop.run_in_executor(None, _extract_sync, webpage_url)
-        except Exception as e:  # noqa: BLE001
-            log.warning(f"🎤 곡 불러오기 실패: {webpage_url} — {str(e)[:200]}")
-            await text_channel.send(f"⚠️ 불러오기에 실패했어요: {e}")
-            return
+        if info is None or _stream_from_info(info) is None:
+            if self.yt_block_wait():
+                await text_channel.send(self._block_wait_text())
+                return
+            self._cancel_idle_timer(guild.id)
+            try:
+                loop = asyncio.get_running_loop()
+                info = await loop.run_in_executor(None, _extract_sync, webpage_url)
+            except Exception as e:  # noqa: BLE001
+                log.warning(f"🎤 곡 불러오기 실패: {webpage_url} — {str(e)[:200]}")
+                await self._report_fail(text_channel.send, "불러오기에 실패했어요", e)
+                return
+        self._cancel_idle_timer(guild.id)
         # 불러오는 몇 초 사이에 다른 방이 먼저 틀었을 수 있어요.
         if await self._refuse_if_busy(guild, voice_channel, text_channel):
             return
@@ -732,11 +930,16 @@ class Music(commands.Cog):
             duration=info.get("duration"),
             requester_name=requester_name,
             thumbnail=info.get("thumbnail"),
+            stream=_stream_from_info(info),   # 🛡️ 틀 때 다시 묻지 않게 저장
         )
         voice_client = await self._join(guild, voice_channel)
         state.queue.append(track)
 
         if not voice_client.is_playing() and not voice_client.is_paused():
+            # 차단으로 멈춰 있던 대기열이면 자동 재시도 대신 지금 바로 이어서 틀어요.
+            if state.retry_task is not None and not state.retry_task.done():
+                state.retry_task.cancel()
+            state.block_retries = 0
             await text_channel.send(embed=_build_track_embed(track, status="🎵 대기열에 추가했어요"))
             await self._play_next(guild)
         else:
@@ -793,6 +996,9 @@ class Music(commands.Cog):
         await text_channel.send(f"📃 재생목록에서 **{added}곡**을 대기열에 추가했어요!{note}")
 
         if not voice_client.is_playing() and not voice_client.is_paused():
+            if state.retry_task is not None and not state.retry_task.done():
+                state.retry_task.cancel()
+            state.block_retries = 0
             await self._play_next(guild)
         await _credit_karaoke_mission(requester, voice_channel, notify)
 
@@ -816,6 +1022,11 @@ class Music(commands.Cog):
         voice_channel = interaction.user.voice.channel
         guild = interaction.guild
 
+        # 🛡️ 유튜브가 막은 직후엔 묻지 않아요 — 같은 링크를 거듭 넣으면 차단이 길어져요.
+        if self.yt_block_wait():
+            await interaction.followup.send(self._block_wait_text())
+            return
+
         if _is_url(검색어):
             await interaction.followup.send("🔎 불러오는 중...")
             try:
@@ -823,7 +1034,7 @@ class Music(commands.Cog):
                 probed = await loop.run_in_executor(None, _probe_playlist_sync, 검색어)
             except Exception as e:  # noqa: BLE001
                 log.warning(f"🎤 링크 불러오기 실패: {검색어[:80]} — {str(e)[:200]}")
-                await interaction.channel.send(f"⚠️ 불러오기에 실패했어요: {e}")
+                await self._report_fail(interaction.channel.send, "불러오기에 실패했어요", e)
                 return
 
             entries = [e for e in probed.get("entries", []) if e] if isinstance(probed, dict) else []
@@ -833,9 +1044,11 @@ class Music(commands.Cog):
                     requester=interaction.user, notify=interaction,
                 )
             else:
+                # 영상 하나짜리 링크면 방금 받은 결과를 그대로 넘겨요(유튜브에 또 묻지 않게).
+                single = probed if isinstance(probed, dict) and not entries else None
                 await self.add_track_and_play(
                     guild, voice_channel, interaction.channel, interaction.user.display_name, 검색어,
-                    requester=interaction.user, notify=interaction,
+                    requester=interaction.user, notify=interaction, info=single,
                 )
             return
 
@@ -844,7 +1057,7 @@ class Music(commands.Cog):
             results = await loop.run_in_executor(None, _search_sync, 검색어)
         except Exception as e:  # noqa: BLE001
             log.warning(f"🎤 검색 실패: {검색어[:40]} — {str(e)[:200]}")
-            await interaction.followup.send(f"⚠️ 검색에 실패했어요: {e}")
+            await self._report_fail(interaction.followup.send, "검색에 실패했어요", e)
             return
 
         if not results:
@@ -978,11 +1191,15 @@ class Music(commands.Cog):
         voice_client = guild.voice_client
         state = self._get_state(guild.id)
 
-        if voice_client is None or (not voice_client.is_playing() and not voice_client.is_paused()):
+        # 유튜브 차단으로 잠깐 멈춘 동안에도 남은 대기열은 보여줘요.
+        if voice_client is None or (not voice_client.is_playing() and not voice_client.is_paused()
+                                    and not state.queue):
             await interaction.response.send_message("지금 재생 중인 노래가 없어요.", ephemeral=True)
             return
 
         embed = discord.Embed(title="🎶 대기열", color=EMBED_COLOR)
+        if self.yt_block_wait() or state.retry_task is not None and not state.retry_task.done():
+            embed.description = "⏸️ 유튜브 차단으로 잠깐 멈춰 있어요. 곧 자동으로 이어서 틀어요."
 
         if state.current is not None:
             embed.add_field(
