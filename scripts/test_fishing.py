@@ -694,6 +694,8 @@ PUBLIC_OK = {
     "rates",         # 🎣 /낚시확률 — 확률·값 공개. 뒤섞일 내 판이 없고, 공개여야
                      #    옆사람이 보고 알게 돼요(`/카드확률`도 공개예요).
                      #    발견 경로가 좁은 게 지금 낚시의 실제 문제예요.
+    "_tell_refunded",  # 🔁 재시작으로 끊긴 판 환불 안내 — `user.send()`는 **본인 DM**이라
+                       #    채널에 안 보여요(ephemeral 인자 자체가 없어요). 2026-12-18
     "panel",         # 🎣 /낚시패널 — 상설 패널을 채널에 **공개로 박는** 게 목적이에요.
                      #    ephemeral로 보내면 아무도 못 보니 기능 자체가 없어져요.
                      #    ⚠️ 명령어를 쓴 사람에게 가는 답은 여전히 ephemeral이고,
@@ -2107,6 +2109,57 @@ check("🚨 report_economy.py가 batch_uses를 읽는다",
       "batch_uses" in _rep and "batch_casts" in _rep)
 check("🚨 리포트가 0건과 '계측 전'을 구분해 말한다",
       "계측" in _rep and "0건" in _rep)
+
+# ==================================================================
+print("\n[20] 🔁 재시작으로 끊긴 판 되돌리기 (2026-12-18)")
+# 배포 중에 찌를 던져둔 사람이 챔질도 못 했는데 낚시대·오늘 횟수만 깎였어요.
+# 던질 때 `inflight`를 적고, 정산(기록·환불) 때 지우고, 켜질 때 남은 걸 돌려줘요.
+RU = "refund-user"
+fake.docs[RU] = {"_id": RU, "rod": 10}
+# 앞 섹션들이 정산 없이 던진 판(inflight)이 남아 있어요 — 먼저 비워요.
+run(fishing_store.refund_inflight())
+_key = next(iter(fishing_store.BY_KEY))
+
+
+def _st():
+    d = fake.docs[RU]
+    return d.get("rod"), d.get("casts_today"), d.get("inflight")
+
+
+run(fishing_store.use_rods(RU, 1))
+check("던지면 inflight=1 (차감과 같은 update)", _st() == (9, 1, 1), str(_st()))
+check("켜질 때 남아 있으면 돌려줌", run(fishing_store.refund_inflight()) == [(RU, 1)])
+check("낚시대·오늘 횟수 원래대로, 표시 지움", _st() == (10, 0, None), str(_st()))
+check("두 번 돌려도 또 주지 않음", run(fishing_store.refund_inflight()) == [])
+
+run(fishing_store.use_rods(RU, 1))
+run(fishing_store.record_cast(RU, _key, 10))
+check("잡아서 기록하면 표시 지움", _st()[2] is None, str(_st()))
+run(fishing_store.use_rods(RU, 1))
+run(fishing_store.give_back_rod(RU))
+run(fishing_store.record_cast(RU, None))
+check("한 판 놓침(돌려줌+기록)도 표시 지움", _st()[2] is None, str(_st()))
+
+run(fishing_store.use_rods(RU, 3))
+run(fishing_store.give_back_rods(RU, 3))
+check("묶음 놓침(통째 환불)도 표시 지움", _st()[2] is None, str(_st()))
+run(fishing_store.use_rods(RU, 3))
+run(fishing_store.record_casts(RU, 3, [(_key, 10)] * 3))
+check("묶음 잡음도 표시 지움", _st()[2] is None, str(_st()))
+check("정산된 판은 켜질 때 돌려주지 않음", run(fishing_store.refund_inflight()) == [])
+
+_before = _st()
+run(fishing_store.use_rods(RU, 4))
+check("묶음 4판 끊김 → 4판 돌려줌", run(fishing_store.refund_inflight()) == [(RU, 4)])
+check("묶음 끊김 뒤 낚시대·횟수 원래대로", _st()[:2] == _before[:2], f"{_before} → {_st()}")
+
+# 🚨 로컬에서 cog를 켜도(test_cog_load·python bot.py) 운영 DB의 진행 중인 판을
+#    건드리면 안 돼요 — `FLY_APP_NAME`이 있을 때만 돌려줘요.
+_src = _Path(os.path.join(BOT_DIR, "cogs/fishing.py")).read_text(encoding="utf-8")
+_load = _src[_src.index("async def cog_load"):_src.index("async def _tell_refunded")]
+check("🚨 되돌리기는 Fly에서만(FLY_APP_NAME 확인 뒤)",
+      'os.getenv("FLY_APP_NAME")' in _load
+      and _load.index('os.getenv("FLY_APP_NAME")') < _load.index("await fishing_store.refund_inflight()"))
 
 # ==================================================================
 # 🚨 요약은 **반드시 파일 맨 끝**에 있어야 해요. 여기보다 위에 두면 그 뒤에 추가한

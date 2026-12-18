@@ -235,12 +235,12 @@ def _use_rods_sync(user_id, want: int) -> tuple[int, int, str | None]:
             if cap:
                 cond["casts_today"] = {"$lte": cap - k}
             got = _fish.find_one_and_update(
-                cond, {"$inc": {**inc, "casts_today": k}},
+                cond, {"$inc": {**inc, "casts_today": k}, "$set": {"inflight": k}},
                 return_document=ReturnDocument.AFTER)
         else:
             got = _fish.find_one_and_update(
                 {"_id": uid, "rod": {"$gte": k}, "cast_date": {"$ne": today}},
-                {"$inc": inc, "$set": {"cast_date": today, "casts_today": k}},
+                {"$inc": inc, "$set": {"cast_date": today, "casts_today": k, "inflight": k}},
                 return_document=ReturnDocument.AFTER)
         if got is not None:
             return k, int(got.get("rod") or 0), None
@@ -259,7 +259,7 @@ def _give_back_rods_sync(user_id, n: int) -> None:
     if n <= 0:
         return
     uid = _uid(user_id)
-    _fish.update_one({"_id": uid}, {"$inc": {"rod": n}}, upsert=True)
+    _fish.update_one({"_id": uid}, {"$inc": {"rod": n}, "$unset": {"inflight": ""}}, upsert=True)
 
     today = today_iso()
     doc = _fish.find_one({"_id": uid}, {"cast_date": 1, "casts_today": 1}) or {}
@@ -286,7 +286,7 @@ def _record_casts_sync(user_id, casts: int, catches: list[tuple[str, int]]
        `$push`를 두 번 쓰면 MongoDB가 `ConflictingUpdateOperators`로 거절해요."""
     if casts <= 0 and not catches:
         return None, []
-    update: dict = {"$inc": {"casts": casts}}
+    update: dict = {"$inc": {"casts": casts}, "$unset": {"inflight": ""}}
     best: tuple[str, int, int] | None = None
     crowns: list[str] = []
 
@@ -363,7 +363,7 @@ def _give_back_rod_sync(user_id) -> None:
     `$inc: -1`을 하면 어제 놓친 몫으로 **오늘 한 번을 공짜로** 더 던지게 돼요.
     그래서 `cast_date`와 `casts_today >= 1`을 둘 다 확인해요."""
     uid = _uid(user_id)
-    _fish.update_one({"_id": uid}, {"$inc": {"rod": 1}}, upsert=True)
+    _fish.update_one({"_id": uid}, {"$inc": {"rod": 1}, "$unset": {"inflight": ""}}, upsert=True)
     _fish.update_one(
         {"_id": uid, "cast_date": today_iso(), "casts_today": {"$gte": 1}},
         {"$inc": {"casts_today": -1}},
@@ -413,7 +413,7 @@ def _get_sync(user_id) -> dict:
 def _record_cast_sync(user_id, key: str | None, size: int | None = None) -> list[str]:
     """던진 횟수를 세고, 잡았으면 어항에 담아요. key가 None이면 놓친 거예요.
     이번에 처음 👑 왕관을 단 종이 있으면 `[key]`, 없으면 `[]`를 돌려줘요."""
-    update: dict = {"$inc": {"casts": 1}}
+    update: dict = {"$inc": {"casts": 1}, "$unset": {"inflight": ""}}
     crowns: list[str] = []
     if key:
         update["$inc"]["caught"] = 1
@@ -535,6 +535,34 @@ async def use_rods(user_id, want: int) -> tuple[int, int, str | None]:
     ⭐ 요청한 만큼 못 받을 수 있어요(상한·내구도가 모자랄 때). 받은 수만큼만
        굴리고, **화면에는 받은 수를 적어야** 해요."""
     return await asyncio.to_thread(_use_rods_sync, user_id, want)
+
+
+def _refund_inflight_sync() -> list[tuple[str, int]]:
+    """🔁 재시작으로 끊긴 판을 돌려줘요 (2026-12-18 사용자 신고).
+
+    던질 때(`_use_rods_sync`) 낚시대·하루 횟수를 **먼저** 깎고 `inflight`에 판수를 적어요.
+    결과가 정산되면(잡아서 기록 · 놓쳐서 돌려줌) 같은 update에서 `inflight`를 지워요.
+    그러니 봇이 막 켜졌는데 `inflight`가 남아 있으면 **챔질 도중에 봇이 꺼진 판**이에요.
+    배포 중에 낚시하다 "챔질도 못 했는데 횟수만 깎였다"가 이거였어요.
+
+    🚨 **표시를 먼저 조건부로 지우고**, 지운 경우에만 돌려줘요. 두 번 돌면(재시작이 겹침)
+       두 번 돌려주면 안 되니까요.
+    ⚠️ 봇이 켜질 때(cog_load, 상호작용을 받기 **전**) 한 번만 불러요. 켜진 뒤에 부르면
+       지금 진행 중인 판까지 돌려줘요."""
+    out: list[tuple[str, int]] = []
+    for doc in _fish.find({"inflight": {"$gt": 0}}, {"inflight": 1}):
+        n = int(doc.get("inflight") or 0)
+        cleared = _fish.update_one({"_id": doc["_id"], "inflight": doc.get("inflight")},
+                                   {"$unset": {"inflight": ""}})
+        if n > 0 and cleared.modified_count:
+            _give_back_rods_sync(doc["_id"], n)
+            out.append((str(doc["_id"]), n))
+    return out
+
+
+async def refund_inflight() -> list[tuple[str, int]]:
+    """재시작으로 끊긴 판 되돌리기 → [(유저ID, 판수)]."""
+    return await asyncio.to_thread(_refund_inflight_sync)
 
 
 async def give_back_rods(user_id, n: int) -> None:

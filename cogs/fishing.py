@@ -105,6 +105,7 @@
 import asyncio
 import io
 import logging
+import os
 import random
 import time
 
@@ -1526,6 +1527,9 @@ async def _panel_buy_rod(interaction: discord.Interaction, *, small: bool) -> No
     await act_buy_rod(interaction, small=small)
 
 
+_refund_tasks: set[asyncio.Task] = set()   # DM 작업이 중간에 GC되지 않게 잡아둬요
+
+
 class Fishing(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -1534,6 +1538,38 @@ class Fishing(commands.Cog):
         # 🚨 이게 없으면 재시작 뒤 패널 버튼을 눌러도 봇이 custom_id를 알아보지
         #    못해서 **아무 반응이 없어요**(에러도 안 나요).
         self.bot.add_view(FishingPanelView())
+
+        # 🔁 재시작으로 끊긴 판 돌려주기(2026-12-18). 배포 중에 찌를 던져둔 사람은 챔질도
+        #    못 했는데 낚시대·하루 횟수만 깎였어요. **상호작용을 받기 전**인 여기서 돌려야
+        #    지금 진행 중인 판을 건드리지 않아요(`fishing_store._refund_inflight_sync`).
+        # 🚨 **Fly에서 켜질 때만.** 로컬 `.env`도 운영 Atlas를 가리켜요 — 로컬에서
+        #    `test_cog_load`나 `python bot.py`를 돌리는 순간 운영에서 지금 낚시 중인
+        #    사람의 판까지 "끊긴 판"으로 보고 돌려줘요(공짜 캐스트).
+        refunded: list[tuple[str, int]] = []
+        if os.getenv("FLY_APP_NAME"):
+            try:
+                refunded = await fishing_store.refund_inflight()
+            except Exception:  # noqa: BLE001 — 낚시 기능 자체가 죽으면 안 돼요
+                log.exception("🔁 끊긴 낚시 되돌리기 실패")
+        if refunded:
+            log.info("🔁 재시작으로 끊긴 낚시 되돌림: %s",
+                     ", ".join(f"{uid}×{n}" for uid, n in refunded))
+            task = asyncio.create_task(self._tell_refunded(refunded))
+            _refund_tasks.add(task)
+            task.add_done_callback(_refund_tasks.discard)
+
+    async def _tell_refunded(self, refunded: list[tuple[str, int]]) -> None:
+        """돌려받은 사람에게 DM으로 알려요. 모르면 "횟수가 왜 늘었지?"가 돼요.
+        DM이 막혀 있으면 그냥 넘어가요(돌려주는 건 이미 끝났어요)."""
+        await self.bot.wait_until_ready()
+        for uid, n in refunded:
+            try:
+                user = self.bot.get_user(int(uid)) or await self.bot.fetch_user(int(uid))
+                await user.send(
+                    f"🎣 봇이 업데이트로 잠깐 꺼지는 사이에 던진 낚시 **{n}번**이 끊겼어요.\n"
+                    f"챔질을 못 하셨으니 **낚시대와 오늘 횟수 {n}번을 돌려드렸어요.** 다시 던져보세요!")
+            except Exception as e:  # noqa: BLE001
+                log.info("🔁 낚시 되돌림 DM 실패 (user=%s): %s", uid, e)
 
     @app_commands.command(name="낚시", description="찌를 던져 물고기를 낚아요. (낚시대가 필요해요)")
     @app_commands.describe(
