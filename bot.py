@@ -12,6 +12,8 @@ import discord
 from discord.ext import commands
 from dotenv import load_dotenv
 
+from utils import ops_alert
+
 BASE_DIR = Path(__file__).resolve().parent
 COGS_DIR = BASE_DIR / "cogs"
 
@@ -197,6 +199,7 @@ MEM_WARN_MB = 48.0              # 2026-09-06 실측 idle 여유가 68MB였다
 MEM_SWAP_WARN_MB = 128.0        # 스왑 512MB 중 1/4. 이 밑이면 남은 시간이 몇 시간뿐이다
 _last_mem_report = 0.0
 _first_swap_free: float | None = None   # 기동 직후 스왑 여유. 추세 비교의 기준선
+_pending_mem_alert: str | None = None   # 🚨 워치독 스레드 → _beat_loop로 넘기는 메모리 경고
 
 
 def _meminfo_mb() -> tuple[float, float] | None:
@@ -223,7 +226,7 @@ def _meminfo_mb() -> tuple[float, float] | None:
 
 def _report_memory() -> None:
     """메모리 여유를 stderr에 한 줄 남겨요. 락을 쓰지 않아요(위 주석 참고)."""
-    global _first_swap_free
+    global _first_swap_free, _pending_mem_alert
     info = _meminfo_mb()
     if info is None:
         return
@@ -237,6 +240,11 @@ def _report_memory() -> None:
         mark = "🚨 스왑 고갈"
     else:
         mark = "🩺"
+    if mark != "🩺":
+        # 🚨 운영 알림(2026-12-18): 이 스레드에선 DM을 못 보내니(이벤트 루프 밖) 표시만 해두면
+        #    _beat_loop가 받아서 보내요. 단순 대입이라 락이 없어요.
+        _pending_mem_alert = (f"{mark}: 여유 {avail:.0f}MB · 스왑여유 {swap_free:.0f}MB "
+                              f"(기동 대비 {drift:+.0f}MB)")
     try:
         os.write(2, f"{mark} 메모리: 여유 {avail:.0f}MB · 스왑여유 "
                     f"{swap_free:.0f}MB (기동 대비 {drift:+.0f}MB)"
@@ -247,7 +255,7 @@ def _report_memory() -> None:
 
 async def _beat_loop(bot: commands.Bot):
     """이벤트 루프가 살아있다는 걸 알리는 심장박동. 루프가 막히면 같이 멈춰요."""
-    global _last_beat, _watchdog_armed
+    global _last_beat, _watchdog_armed, _pending_mem_alert
 
     # 부팅 중엔(PokeAPI 캐시 수집 등 최대 10분) 오탐으로 죽이면 안 되니
     # 로그인 완료 뒤에 무장해요.
@@ -259,6 +267,12 @@ async def _beat_loop(bot: commands.Bot):
     while True:
         _last_beat = time.monotonic()
         await asyncio.sleep(_BEAT_INTERVAL)
+
+        # 🚨 워치독 스레드가 남긴 메모리 경고를 DM으로(1시간에 한 번).
+        if _pending_mem_alert is not None:
+            text, _pending_mem_alert = _pending_mem_alert, None
+            ops_alert.notify(bot, "memory", f"🩺 **메모리 경고** — {text}\n"
+                                            "오래가면 봇이 기어가다 멈출 수 있어요.")
 
 
 def _watchdog_thread():
@@ -382,9 +396,20 @@ class MainBot(commands.Bot):
 bot = MainBot()
 
 
+_boot_checked = False
+
+
 @bot.event
 async def on_ready():
+    global _boot_checked
     log.info("✅ %s(으)로 로그인 완료!", bot.user)
+    # 🔁 on_ready는 재접속 때마다 또 불려요 → 프로세스당 한 번만 판별해요.
+    if not _boot_checked:
+        _boot_checked = True
+        try:
+            await ops_alert.boot_check(bot)
+        except Exception:  # noqa: BLE001
+            log.exception("🔁 기동 판별 실패")
 
 
 # ------------------------------------------------------------------

@@ -36,7 +36,7 @@ import yt_dlp
 from discord import app_commands
 from discord.ext import commands
 
-from utils import voice_status
+from utils import ops_alert, voice_status
 from utils.channel_check import get_allowed_channel_id
 
 log = logging.getLogger(__name__)
@@ -605,7 +605,11 @@ class Music(commands.Cog):
         """불러오기/검색 실패를 한 줄로 알려요. 차단이면 쉬는 시간도 걸어요."""
         if _is_bot_block(e):
             self._note_yt_block()
+            ops_alert.notify(self.bot, "karaoke_block",
+                             f"🎤 **노래방이 유튜브에 막혔어요** — 곡을 넣다가 차단({prefix}).\n"
+                             f"{YT_BLOCK_COOLDOWN_SECONDS // 60}분 동안 `/재생`을 받지 않아요.")
         await send(f"⚠️ {prefix}: {_friendly_error(e)}")
+
     def _get_state(self, guild_id: int) -> GuildMusicState:
         if guild_id not in self.states:
             self.states[guild_id] = GuildMusicState()
@@ -769,6 +773,9 @@ class Music(commands.Cog):
                     continue
             break
 
+        if state.block_retries:
+            ops_alert.notify(self.bot, "karaoke_recover",
+                             f"✅ **노래방이 다시 재생돼요** — 차단 뒤 {state.block_retries}번째 시도에 풀렸어요.")
         state.block_retries = 0
         state.stream_url = stream["url"]
         state.stream_headers = dict(stream["headers"])
@@ -799,6 +806,11 @@ class Music(commands.Cog):
             state.retry_task = asyncio.create_task(self._retry_after_block(guild.id, state, wait))
             log.warning(f"🛡️ 대기열 멈춤 — {wait}초 뒤 자동으로 다시 틀어봐요 "
                         f"({state.block_retries}/{YT_BLOCK_AUTO_RETRIES}, 대기열 {len(state.queue)}곡)")
+            if state.block_retries == 1:
+                ops_alert.notify(self.bot, "karaoke_block",
+                                 f"🎤 **노래방이 유튜브에 막혔어요** — **{track.title}** 재생 준비 중 차단.\n"
+                                 f"대기열 {len(state.queue)}곡은 그대로, {wait // 60 or 1}분 뒤 자동 재시도"
+                                 f"(최대 {YT_BLOCK_AUTO_RETRIES}번).")
             # 채팅은 처음 막혔을 때 한 번만(다시 시도할 때마다 알리면 또 도배예요).
             if state.block_retries == 1 and state.text_channel is not None:
                 minutes = max(1, (wait + 59) // 60)
@@ -813,6 +825,10 @@ class Music(commands.Cog):
         if (state.retry_task is not None and not state.retry_task.done()
                 and state.retry_task is not asyncio.current_task()):
             state.retry_task.cancel()
+        ops_alert.notify(self.bot, "karaoke_giveup",
+                         f"⏹️ **노래방 자동 재시도 {YT_BLOCK_AUTO_RETRIES}번이 다 막혀서 멈췄어요** "
+                         f"(대기열 {len(state.queue)}곡).\n"
+                         "자주 나면 유튜브 쿠키 방식을 검토해야 해요 → \"악귀봇진행하자\"")
         if state.text_channel is not None:
             await state.text_channel.send(
                 "⏹️ 유튜브가 계속 막고 있어서 멈출게요. 조금 뒤 `/재생`으로 곡을 넣으면 "
