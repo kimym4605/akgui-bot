@@ -21,6 +21,14 @@ swap_size_mb = 512
 
 [build]
 
+# 🩺 2026-12-19: 메모리 경고 DM이 계속 와서 머신 안을 재봤더니(v294, 기동 13시간 뒤) 봇 프로세스가
+# RSS 392MB + 스왑 66MB였고, 그중 약 200MB가 glibc의 **스레드별 arena** 4개였어요(메인 heap은 61MB).
+# 그림·GIF·경기 기록 압축 풀기를 asyncio.to_thread로 돌리는데, 스레드마다 arena가 생기고 다 쓴 메모리를
+# 운영체제에 잘 돌려주지 않아서 재시작 뒤 6~12시간 동안 오르다가 여유 15~40MB·스왑 300MB 근처에서 멈춰요.
+# arena를 2개로 묶으면 단편화가 줄어요(파이썬 서버에서 흔히 쓰는 설정). bot.py도 10분마다 malloc_trim을 불러요.
+[env]
+  MALLOC_ARENA_MAX = '2'
+
 [[mounts]]
   source = 'bot_data'
   destination = '/app/data'

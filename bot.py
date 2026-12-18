@@ -200,6 +200,8 @@ MEM_SWAP_WARN_MB = 128.0        # 스왑 512MB 중 1/4. 이 밑이면 남은 시
 _last_mem_report = 0.0
 _first_swap_free: float | None = None   # 기동 직후 스왑 여유. 추세 비교의 기준선
 _pending_mem_alert: str | None = None   # 🚨 워치독 스레드 → _beat_loop로 넘기는 메모리 경고
+MEM_ALERT_STREAK = 3                    # 10분 기록이 연속 3번(30분) 모자라야 DM
+_mem_low_streak = 0
 
 
 def _meminfo_mb() -> tuple[float, float] | None:
@@ -224,12 +226,45 @@ def _meminfo_mb() -> tuple[float, float] | None:
     return out["MemAvailable"], out.get("SwapFree", 0.0)
 
 
-def _report_memory() -> None:
-    """메모리 여유를 stderr에 한 줄 남겨요. 락을 쓰지 않아요(위 주석 참고)."""
-    global _first_swap_free, _pending_mem_alert
-    info = _meminfo_mb()
-    if info is None:
+_libc_trim = None   # 처음 부를 때 찾아요. 못 찾으면 False(윈도우 로컬 등)
+
+
+def _malloc_trim() -> None:
+    """glibc가 쥐고 있는 빈 메모리를 운영체제에 돌려줘요.
+
+    🩺 2026-12-19: 봇 메모리의 약 200MB가 스레드별 arena에 쌓여 있었어요(fly.toml [env] 주석).
+    파이썬의 gc는 객체를 치워도 glibc가 그 자리를 쥐고 있어서 RSS가 안 줄어요. malloc_trim(0)은
+    모든 arena의 빈 페이지를 돌려줘요. 몇 ms 걸리고 그동안 다른 스레드의 malloc이 잠깐 기다리니
+    10분에 한 번(메모리 기록 때)만 불러요. 락 없는 코드라 워치독 스레드에서 불러도 돼요."""
+    global _libc_trim
+    if _libc_trim is None:
+        try:
+            import ctypes
+            _libc_trim = ctypes.CDLL("libc.so.6").malloc_trim
+        except (OSError, AttributeError):
+            _libc_trim = False
+    if _libc_trim:
+        try:
+            _libc_trim(0)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _report_memory(trim: bool = False) -> None:
+    """메모리 여유를 stderr에 한 줄 남겨요. 락을 쓰지 않아요(위 주석 참고).
+
+    trim=True면 먼저 malloc_trim으로 빈 메모리를 돌려주고 얼마나 늘었는지 같이 적어요.
+    🚨 워치독이 멈춤을 잡았을 때는 trim=False로 불러요 — 멈춘 스레드가 malloc 락을 쥔 채
+       굳었다면 malloc_trim도 그 락을 기다리느라 **워치독까지 같이 멈춰요.**"""
+    global _first_swap_free, _pending_mem_alert, _mem_low_streak
+    before = _meminfo_mb()
+    if before is None:
         return
+    info = before
+    if trim:
+        _malloc_trim()
+        info = _meminfo_mb() or before
+    freed = info[0] - before[0]
     avail, swap_free = info
     if _first_swap_free is None:
         _first_swap_free = swap_free
@@ -240,15 +275,20 @@ def _report_memory() -> None:
         mark = "🚨 스왑 고갈"
     else:
         mark = "🩺"
-    if mark != "🩺":
+    if trim:   # 10분 정기 기록에서만 셈해요(멈춤 때 찍는 한 줄은 연속 횟수에 안 넣음)
+        _mem_low_streak = _mem_low_streak + 1 if mark != "🩺" else 0
+    if mark != "🩺" and _mem_low_streak >= MEM_ALERT_STREAK:
         # 🚨 운영 알림(2026-12-18): 이 스레드에선 DM을 못 보내니(이벤트 루프 밖) 표시만 해두면
         #    _beat_loop가 받아서 보내요. 단순 대입이라 락이 없어요.
+        # 2026-12-19: 한 번 튄 걸로는 안 보내요(GIF 그리는 순간 등). 30분 내내 모자랄 때만.
         _pending_mem_alert = (f"{mark}: 여유 {avail:.0f}MB · 스왑여유 {swap_free:.0f}MB "
-                              f"(기동 대비 {drift:+.0f}MB)")
+                              f"(기동 대비 {drift:+.0f}MB, {_mem_low_streak * 10}분째)")
     try:
-        os.write(2, f"{mark} 메모리: 여유 {avail:.0f}MB · 스왑여유 "
-                    f"{swap_free:.0f}MB (기동 대비 {drift:+.0f}MB)"
-                    f"\n".encode("utf-8", "replace"))
+        line = (f"{mark} 메모리: 여유 {avail:.0f}MB · 스왑여유 "
+                f"{swap_free:.0f}MB (기동 대비 {drift:+.0f}MB)")
+        if trim:
+            line += f" · 정리로 {freed:+.0f}MB"
+        os.write(2, (line + "\n").encode("utf-8", "replace"))
     except OSError:
         pass
 
@@ -302,7 +342,7 @@ def _watchdog_thread():
         now = time.monotonic()
         if now - _last_mem_report >= MEM_REPORT_INTERVAL:
             _last_mem_report = now
-            _report_memory()
+            _report_memory(trim=True)
 
         if not _watchdog_armed:
             continue

@@ -247,6 +247,38 @@ check("스왑 여유가 128MB 밑이면 🚨 (여유 RAM은 250MB로 멀쩡)",
 both = _say(_load(["_report_memory"])["_report_memory"], _meminfo(20, 50))
 check("여유·스왑이 다 나쁘면 RAM 쪽을 띄운다", "🚨 여유 부족" in both, both)
 
+# ==================================================================
+print("\n[6] 🩺 2026-12-19 malloc_trim · 30분 연속일 때만 DM")
+# ------------------------------------------------------------------
+# 메모리 경고 DM이 10분 측정 한 번만 기준 아래여도 나갔어요. GIF 그리는 순간처럼 잠깐 튄 것도
+# 알림이 돼서, 정기 기록(trim=True)이 3번 연속 모자랄 때만 보내요.
+rep = _load(["_report_memory"])["_report_memory"]
+g = rep.__globals__
+low, ok_ = _meminfo(20, 400), _meminfo(200, 400)
+_say(lambda: rep(trim=True), low)
+_say(lambda: rep(trim=True), low)
+check("10분·20분째 모자람은 아직 DM 안 함", g["_pending_mem_alert"] is None, g["_pending_mem_alert"])
+third = _say(lambda: rep(trim=True), low)
+check("30분째(3번 연속)면 DM 표시", g["_pending_mem_alert"] is not None
+      and "30분째" in g["_pending_mem_alert"], g["_pending_mem_alert"])
+check("정기 기록 줄엔 정리로 늘어난 MB를 적는다", "정리로" in third, third)
+
+g["_pending_mem_alert"] = None
+_say(lambda: rep(trim=True), ok_)
+_say(lambda: rep(trim=True), low)
+_say(lambda: rep(trim=True), low)
+check("중간에 한 번 괜찮아지면 연속 횟수가 처음부터", g["_pending_mem_alert"] is None,
+      g["_pending_mem_alert"])
+
+# 윈도우 로컬엔 libc.so.6이 없어요 → 조용히 건너뛰어야 해요(위 호출들이 안 죽은 게 그 증거).
+check("libc가 없으면 trim을 건너뛴다(죽지 않음)", g["_libc_trim"] in (False,) or callable(g["_libc_trim"]),
+      repr(g["_libc_trim"]))
+
+# 🚨 멈춤 감지 때 trim을 부르면 malloc 락에 걸려 워치독까지 멈출 수 있어요.
+check("멈춤 감지 때는 trim 없이 찍는다", "_report_memory()" in stall
+      and "_report_memory(trim=True)" not in stall)
+check("10분 정기 기록은 trim=True", "_report_memory(trim=True)" in SRC)
+
 print("\n" + "=" * 60)
 if failures:
     print(f"❌ 실패 {len(failures)}건")
