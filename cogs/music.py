@@ -23,10 +23,14 @@
 """
 import logging
 import asyncio
+import base64
+import binascii
 import io
 import os
 import random
 import re
+import tempfile
+import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -64,6 +68,114 @@ PLAYLIST_PROBE_OPTIONS = {
     #    여기서 골라둬야 해요(안 고르면 영상+소리 합본이라 info["url"]이 비어요).
     "format": "bestaudio/best",
 }
+
+# ============================================================
+# 🍪 2026-12-19 유튜브 로그인 쿠키 — 12/18~19 "Sign in to confirm you're not a bot"이 하루 두 번,
+#   새벽엔 한 곡 틀 때마다 막혔어요. Fly(데이터센터 IP)에서 로그인 없이 묻는 게 원인이라,
+#   노래방 전용 구글 계정의 쿠키로 로그인한 채 물어요. 집 PC로 옮기는 안은 PC가 늘 켜져 있지 않아 접음.
+#   - 쿠키(cookies.txt, Netscape 형식)는 base64로 Fly secret `YTDL_COOKIES_B64`에. 저장소엔 없어요.
+#     넣는 법: `python scripts/set_yt_cookies.py <cookies.txt>`
+#   - 없으면 예전과 똑같이 로그인 없이 물어요.
+#   - yt-dlp는 끝날 때 갱신된 쿠키를 파일에 다시 써요 → 여러 스레드가 같은 파일을 동시에 쓰지 않게
+#     유튜브 호출을 한 번에 하나씩(_YTDL_LOCK). 한 번에 몰아 묻지 않는 것도 차단에 덜 걸려요.
+#   - 만료되면 yt-dlp가 "cookies are no longer valid" 경고를 내요 → 서버 주인에게 DM.
+# ============================================================
+YT_COOKIES_ENV = "YTDL_COOKIES_B64"
+_YTDL_LOCK = threading.Lock()
+_cookie_state = {"path": None, "invalid_at": 0.0, "bot": None, "loop": None}
+
+
+def _cookie_lines(text: str) -> list[str]:
+    """쿠키 줄만. `#HttpOnly_`로 시작하는 줄은 주석이 아니라 쿠키예요(로그인 쿠키가 대부분 이것)."""
+    return [ln for ln in text.splitlines()
+            if ln.strip() and (not ln.startswith("#") or ln.startswith("#HttpOnly_"))
+            and len(ln.split("\t")) >= 7]
+
+
+def _decode_cookies(raw: str) -> str | None:
+    """base64 → cookies.txt 글. 형식이 아니면 None."""
+    try:
+        text = base64.b64decode("".join(raw.split()), validate=True).decode("utf-8-sig")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return None
+    # 쿠키 줄은 탭으로 7칸: 도메인 · 하위도메인 · 경로 · 보안 · 만료 · 이름 · 값
+    good = [ln for ln in _cookie_lines(text) if "youtube.com" in ln.split("\t")[0]]
+    return text if good else None
+
+
+def _install_cookies(bot=None) -> str | None:
+    """환경변수에 쿠키가 있으면 임시 파일로 풀고 세 옵션에 걸어요. 건 파일 경로를 돌려줘요."""
+    raw = os.getenv(YT_COOKIES_ENV, "").strip()
+    if bot is not None:
+        _cookie_state["bot"] = bot
+    if not raw:
+        log.info("🍪 유튜브 쿠키 없음 — 로그인 없이 물어요")
+        return None
+    text = _decode_cookies(raw)
+    if text is None:
+        log.error(f"🍪 {YT_COOKIES_ENV}가 cookies.txt 형식이 아니에요(유튜브 쿠키 줄 없음) — 쿠키 없이 물어요")
+        return None
+    path = os.path.join(tempfile.gettempdir(), "akgui_yt_cookies.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    for opts in (YTDL_OPTIONS, SEARCH_YTDL_OPTIONS, PLAYLIST_PROBE_OPTIONS):
+        opts["cookiefile"] = path
+        opts["logger"] = _YtLogger()
+    _cookie_state["path"] = path
+    count = len(_cookie_lines(text))
+    log.info(f"🍪 유튜브 쿠키 {count}개로 로그인해서 물어요")
+    return path
+
+
+def cookies_on() -> bool:
+    return _cookie_state["path"] is not None
+
+
+def _on_cookie_invalid(message: str) -> None:
+    """yt-dlp 스레드에서 불려요 → 알림은 이벤트 루프로 넘겨서."""
+    first = not _cookie_state["invalid_at"]
+    _cookie_state["invalid_at"] = time.time()
+    log.warning(f"🍪 유튜브 쿠키가 만료됐어요: {message[:160]}")
+    bot, loop = _cookie_state["bot"], _cookie_state["loop"]
+    if not first or bot is None or loop is None or loop.is_closed():
+        return
+    loop.call_soon_threadsafe(
+        ops_alert.notify, bot, "karaoke_cookie",
+        "🍪 **노래방 유튜브 쿠키가 만료됐어요** — 지금은 로그인 없이 물어서 다시 막히기 쉬워요.\n"
+        "노래방 전용 계정으로 cookies.txt를 새로 뽑아 `python scripts/set_yt_cookies.py <파일>` → \"악귀봇진행하자\"")
+
+
+class _YtLogger:
+    """yt-dlp 메시지 받기. 경고 중 쿠키 만료만 골라요(오류는 예외로 따로 올라와요)."""
+
+    def debug(self, msg: str) -> None:
+        pass
+
+    def info(self, msg: str) -> None:
+        pass
+
+    def warning(self, msg: str) -> None:
+        low = msg.lower()
+        if "cookies" in low and "no longer valid" in low:
+            _on_cookie_invalid(msg)
+
+    def error(self, msg: str) -> None:
+        pass
+
+
+def _cookie_hint() -> str:
+    """차단 알림 끝에 붙일 한 줄 — 쿠키를 넣었는데도 막혔으면 만료부터 의심."""
+    if not cookies_on():
+        return "\n(유튜브 쿠키 없음 — 로그인 없이 묻는 중)"
+    if _cookie_state["invalid_at"]:
+        return "\n🍪 쿠키가 만료된 상태예요 — 새로 넣어야 해요."
+    return "\n🍪 쿠키로 로그인했는데도 막혔어요 — 계속되면 쿠키 만료·계정 제한을 확인하세요."
+
+
 FFMPEG_BEFORE_OPTIONS = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
 FFMPEG_OPTIONS = "-vn"
 
@@ -245,7 +357,7 @@ def _is_url(text: str) -> bool:
 
 def _extract_sync(query: str) -> dict:
     """블로킹 호출이라 항상 executor 안에서 돌려야 해요."""
-    with yt_dlp.YoutubeDL(YTDL_OPTIONS) as ydl:
+    with _YTDL_LOCK, yt_dlp.YoutubeDL(YTDL_OPTIONS) as ydl:
         info = ydl.extract_info(query, download=False)
         if "entries" in info:
             entries = [e for e in info["entries"] if e]
@@ -257,7 +369,7 @@ def _extract_sync(query: str) -> dict:
 
 def _search_sync(query: str) -> list[dict]:
     """블로킹 호출이라 항상 executor 안에서 돌려야 해요. 검색 결과 후보 목록(최대 5개)을 반환해요."""
-    with yt_dlp.YoutubeDL(SEARCH_YTDL_OPTIONS) as ydl:
+    with _YTDL_LOCK, yt_dlp.YoutubeDL(SEARCH_YTDL_OPTIONS) as ydl:
         info = ydl.extract_info(query, download=False)
         entries = info.get("entries", [info]) if isinstance(info, dict) else []
         return [e for e in entries if e][:5]
@@ -265,7 +377,7 @@ def _search_sync(query: str) -> list[dict]:
 
 def _probe_playlist_sync(url: str) -> dict:
     """블로킹 호출이라 항상 executor 안에서 돌려야 해요. 링크가 재생목록이면 entries가 들어있어요."""
-    with yt_dlp.YoutubeDL(PLAYLIST_PROBE_OPTIONS) as ydl:
+    with _YTDL_LOCK, yt_dlp.YoutubeDL(PLAYLIST_PROBE_OPTIONS) as ydl:
         return ydl.extract_info(url, download=False)
 
 
@@ -584,6 +696,11 @@ class Music(commands.Cog):
         self.states: dict[int, GuildMusicState] = {}
         # 🛡️ 유튜브 차단은 서버(IP) 단위라 길드 상태가 아니라 봇 전체에 하나 둬요.
         self.yt_blocked_until = 0.0
+        _install_cookies(bot)
+
+    async def cog_load(self) -> None:
+        # 쿠키 만료 경고는 yt-dlp 스레드에서 와요 → 알림을 넘길 이벤트 루프를 기억해 둬요.
+        _cookie_state["loop"] = asyncio.get_running_loop()
 
     # ============================================================
     # 헬퍼
@@ -607,7 +724,8 @@ class Music(commands.Cog):
             self._note_yt_block()
             ops_alert.notify(self.bot, "karaoke_block",
                              f"🎤 **노래방이 유튜브에 막혔어요** — 곡을 넣다가 차단({prefix}).\n"
-                             f"{YT_BLOCK_COOLDOWN_SECONDS // 60}분 동안 `/재생`을 받지 않아요.")
+                             f"{YT_BLOCK_COOLDOWN_SECONDS // 60}분 동안 `/재생`을 받지 않아요."
+                             + _cookie_hint())
         await send(f"⚠️ {prefix}: {_friendly_error(e)}")
 
     def _get_state(self, guild_id: int) -> GuildMusicState:
@@ -810,7 +928,7 @@ class Music(commands.Cog):
                 ops_alert.notify(self.bot, "karaoke_block",
                                  f"🎤 **노래방이 유튜브에 막혔어요** — **{track.title}** 재생 준비 중 차단.\n"
                                  f"대기열 {len(state.queue)}곡은 그대로, {wait // 60 or 1}분 뒤 자동 재시도"
-                                 f"(최대 {YT_BLOCK_AUTO_RETRIES}번).")
+                                 f"(최대 {YT_BLOCK_AUTO_RETRIES}번)." + _cookie_hint())
             # 채팅은 처음 막혔을 때 한 번만(다시 시도할 때마다 알리면 또 도배예요).
             if state.block_retries == 1 and state.text_channel is not None:
                 minutes = max(1, (wait + 59) // 60)
@@ -827,8 +945,7 @@ class Music(commands.Cog):
             state.retry_task.cancel()
         ops_alert.notify(self.bot, "karaoke_giveup",
                          f"⏹️ **노래방 자동 재시도 {YT_BLOCK_AUTO_RETRIES}번이 다 막혀서 멈췄어요** "
-                         f"(대기열 {len(state.queue)}곡).\n"
-                         "자주 나면 유튜브 쿠키 방식을 검토해야 해요 → \"악귀봇진행하자\"")
+                         f"(대기열 {len(state.queue)}곡)." + _cookie_hint())
         if state.text_channel is not None:
             await state.text_channel.send(
                 "⏹️ 유튜브가 계속 막고 있어서 멈출게요. 조금 뒤 `/재생`으로 곡을 넣으면 "
