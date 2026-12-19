@@ -82,9 +82,9 @@ made = []
 
 
 class FakeOpus(FakeInner):
-    def __init__(self, src, *, pipe=False, bitrate=None, before_options=None, options=None):
+    def __init__(self, src, *, pipe=False, bitrate=None, before_options=None, options=None, codec=None):
         super().__init__(n=1)
-        made.append({"src": src, "pipe": pipe, "bitrate": bitrate,
+        made.append({"src": src, "pipe": pipe, "bitrate": bitrate, "codec": codec,
                      "before": before_options or "", "options": options})
 
 
@@ -165,6 +165,64 @@ async def run():
     check("m3u8은 ffmpeg가 직접(재연결 옵션)", not m["pipe"] and m["src"] == "http://stream/hls.m3u8"
           and "-reconnect 1" in m["before"])
     check("m3u8은 reader 없음", state.source.reader is None)
+
+    print("[2b] 🔋 그대로 보내기(Opus 복사)")
+    state.stream_protocol = "https"
+    state.repeat_mode = music.REPEAT_OFF
+    state.stream_acodec, state.stream_asr = "opus", 48000
+    state.volume = 1.0
+    cog._start_source(guild, state, t1, "http://stream/1")
+    m = made[-1]
+    check("음량 100% + opus면 다시 압축 안 함(codec=copy)", m["codec"] == "copy", str(m))
+    check("복사할 땐 음량 필터 없음(필터+복사는 ffmpeg 오류)", "-af" not in (m["options"] or ""), m["options"])
+    check("복사도 구간 받기(pipe)", m["pipe"] and isinstance(m["src"], music.ChunkedHTTPReader))
+    check("소스에 복사 표시", state.source.copied)
+    state.volume = 1.5
+    cog._start_source(guild, state, t1, "http://stream/1")
+    check("음량을 바꾸면 압축(필터 필요)", made[-1]["codec"] is None and "-af volume=1.50" in made[-1]["options"])
+    check("압축이면 복사 표시 없음", not state.source.copied)
+    state.volume = 1.0
+    for ac, asr, why in (("mp4a.40.2", 44100, "AAC"), ("opus", 44100, "48kHz 아님")):
+        state.stream_acodec, state.stream_asr = ac, asr
+        cog._start_source(guild, state, t1, "http://stream/1")
+        check(f"{why}면 압축", made[-1]["codec"] is None)
+    state.stream_acodec, state.stream_asr = "opus", 48000
+    state.stream_protocol = "m3u8_native"
+    cog._start_source(guild, state, t1, "http://stream/hls.m3u8")
+    check("m3u8은 복사 안 함(예전 방식 그대로)", made[-1]["codec"] is None and not state.source.copied)
+
+    # 복사로 한 조각도 못 냈으면 → 같은 곡을 저장한 주소로 압축해서 다시, 이후 계속 압축
+    import time as _t
+    t3 = music.Track(title="곡3", webpage_url="u3", duration=200, requester_name="a",
+                     stream={"url": "http://stream/3", "headers": {}, "protocol": "https",
+                             "expires": _t.time() + 99999, "acodec": "opus", "asr": 48000})
+    state.queue = deque([t2])
+    state.current = t3
+    state.stream_protocol = "https"
+    cog._start_source(guild, state, t3, "http://stream/3")
+    check("곡3은 복사로 시작", state.source.copied)
+    state.source.frames = 0
+    n_before = len(made)
+    await cog._play_next(guild)
+    m = made[-1]
+    check("소리가 안 나면 같은 곡을 다시", state.current is t3 and len(made) == n_before + 1, str(state.current))
+    check("다시 틀 땐 압축", m["codec"] is None and m["src"].url == "http://stream/3", str(m))
+    check("곡에 실패 표시 · 봇 전체 복사 끔", t3.copy_failed and cog.copy_broken)
+    check("다음 곡은 대기열 그대로", list(state.queue) == [t2])
+    cog.copy_broken = False
+
+    # 첫 조각 전에 /스킵하면 되돌리지 않고 다음 곡으로
+    t4 = music.Track(title="곡4", webpage_url="u4", duration=200, requester_name="a",
+                     stream=dict(t3.stream))
+    state.current = t4
+    state.queue = deque([t2])
+    cog._start_source(guild, state, t4, "http://stream/3")
+    state.source.frames = 0
+    state.skip_repeat_once = True
+    t2.stream = dict(t3.stream)
+    await cog._play_next(guild)
+    check("스킵이면 다시 틀지 않음", state.current is t2 and not t4.copy_failed and not cog.copy_broken,
+          str(state.current))
 
 
 asyncio.run(run())

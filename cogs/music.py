@@ -291,6 +291,8 @@ class TimedOpusSource(discord.AudioSource):
     - 🧠 **봇이 바쁨**: read를 부르는 간격 자체가 벌어짐 → 재생 스레드가 차례를 못 받음
     """
 
+    copied = False   # 🔋 다시 압축하지 않고 유튜브 Opus를 그대로 보내는 중인지(_start_source가 정해요)
+
     def __init__(self, inner: discord.FFmpegOpusAudio, start: float = 0.0, label: str = "",
                  reader: "ChunkedHTTPReader | None" = None):
         self.inner = inner
@@ -467,6 +469,9 @@ def _stream_from_info(info: dict) -> dict | None:
         "headers": dict(info.get("http_headers") or {}),
         "protocol": str(info.get("protocol") or "https"),
         "expires": _stream_expiry(url),
+        # 🔋 그대로 보내기(2026-12-19) 판단용 — 유튜브 251 형식은 opus·48kHz
+        "acodec": str(info.get("acodec") or ""),
+        "asr": info.get("asr"),
     }
 
 
@@ -578,6 +583,8 @@ class Track:
     stream_retried: bool = False
     # 🎤 리모컨 '내 곡 빼기'용(2026-12-19). 이름은 바뀔 수 있어서 ID로 봐요.
     requester_id: int | None = None
+    # 🔋 그대로 보내기로 소리가 안 나왔으면 이 곡은 다시 압축해서 틀어요.
+    copy_failed: bool = False
 
     def fresh_stream(self, now: float | None = None) -> dict | None:
         """곡이 끝날 때까지 안 끊길 만큼 남은 저장 주소면 그걸, 아니면 None."""
@@ -615,6 +622,8 @@ class GuildMusicState:
     stream_url: str | None = None
     stream_headers: dict = field(default_factory=dict)   # yt-dlp가 준 요청 헤더(구간 받기에 써요)
     stream_protocol: str = "https"                       # http/https만 구간 받기, m3u8 등은 ffmpeg 직접
+    stream_acodec: str = ""                              # "opus"면 음량 100%일 때 다시 압축하지 않아요
+    stream_asr: int | None = None
     source: "TimedOpusSource | None" = None
     restart_at: float | None = None
     # 🛡️ 유튜브 차단으로 멈춘 대기열을 자동으로 다시 틀어본 횟수 · 그 예약 작업
@@ -902,6 +911,8 @@ class Music(commands.Cog):
         self.states: dict[int, GuildMusicState] = {}
         # 🛡️ 유튜브 차단은 서버(IP) 단위라 길드 상태가 아니라 봇 전체에 하나 둬요.
         self.yt_blocked_until = 0.0
+        # 🔋 그대로 보내기(Opus 복사)가 소리를 못 냈으면 켜요 → 재시작 전까지 늘 다시 압축해요.
+        self.copy_broken = False
         _install_cookies(bot)
         # 🎤 리모컨 패널: 마지막으로 그린 모양(바뀔 때만 고쳐요)·그때의 곡 번호
         self._panel_lock = asyncio.Lock()
@@ -1207,6 +1218,17 @@ class Music(commands.Cog):
                 retry_track.stream_retried = True
                 retry_track.stream = None
                 log.warning(f"🎤 저장한 주소로 소리를 못 받아서 새로 받아 다시 틀어요: {retry_track.title[:40]}")
+            elif (state.source.copied and state.source.frames == 0
+                    and (reader is None or not reader.failed)
+                    and state.current is not None and not state.current.copy_failed
+                    and state.restart_at is None and not state.skip_repeat_once):
+                # 🔋 그대로 보내기로 한 조각도 못 냈어요(받기는 멀쩡) → 이 곡은 압축해서 다시,
+                #    그리고 재시작 전까지 그대로 보내기를 꺼요. 같은 주소를 쓰니 유튜브엔 안 물어요.
+                retry_track = state.current
+                retry_track.copy_failed = True
+                self.copy_broken = True
+                log.error(f"🔋 그대로 보내기로 소리가 안 나서 압축으로 다시 틀어요(이후 계속 압축): "
+                          f"{retry_track.title[:40]}")
             state.source = None
 
         # 🔊 /음량으로 멈춘 거면 같은 곡을 그 위치부터 새 음량으로 이어 틀어요(대기열·반복은 그대로).
@@ -1274,10 +1296,14 @@ class Music(commands.Cog):
         state.stream_url = stream["url"]
         state.stream_headers = dict(stream["headers"])
         state.stream_protocol = stream["protocol"]
+        state.stream_acodec = str(stream.get("acodec") or "")
+        state.stream_asr = stream.get("asr")
         self._start_source(guild, state, track, stream["url"])
         state.play_serial += 1
+        copied = state.source is not None and state.source.copied
         log.info(f"🎶 재생 시작: {track.title[:40]} (남은 대기열 {len(state.queue)}곡"
-                 f"{', 저장한 주소' if cached else ''})")
+                 f"{', 저장한 주소' if cached else ''}{', 🔋 그대로 전송' if copied else ', 압축'}"
+                 f" {state.stream_acodec or '?'})")
         # 🔊 채널 이름 아래에 지금 곡(2026-12-09). 실패해도 재생엔 영향 없어요.
         await voice_status.set_status(voice_client.channel, f"🎵 {track.title}")
 
@@ -1347,6 +1373,15 @@ class Music(commands.Cog):
         log.info(f"🛡️ 차단 뒤 자동으로 다시 틀어봐요 ({state.block_retries}/{YT_BLOCK_AUTO_RETRIES})")
         await self._play_next(guild)
 
+    def _can_copy(self, state: GuildMusicState, track: Track) -> bool:
+        """🔋 다시 압축하지 않고 그대로 보내도 되나: 음량 100% · Opus · 48kHz · 구간 받기(https).
+        그대로 보내기가 한 번이라도 소리를 못 냈으면(`copy_broken`) 재시작 전까지 안 써요."""
+        return (not self.copy_broken and not track.copy_failed
+                and abs(state.volume - 1.0) < 1e-6
+                and state.stream_acodec.lower().startswith("opus")
+                and state.stream_asr in (None, 48000)
+                and state.stream_protocol in ("http", "https"))
+
     def _start_source(self, guild: discord.Guild, state: GuildMusicState, track: Track,
                       stream_url: str, *, start: float = 0.0) -> None:
         """ffmpeg를 띄워 재생을 시작해요. `start`초부터(=/음량 변경 뒤 이어 틀기)."""
@@ -1364,10 +1399,19 @@ class Music(commands.Cog):
         #    ffmpeg가 그 지점까지 읽고 버리는 방식이에요(구간 받기가 빨라서 몇 초 안 걸려요).
         options = f"{FFMPEG_OPTIONS} -af volume={state.volume:.2f}"
         seek = f"-ss {start:.2f}" if start > 0 else ""
+        copy = self._can_copy(state, track)
         if state.stream_protocol in ("http", "https"):
             reader = ChunkedHTTPReader(stream_url, state.stream_headers)
-            inner = discord.FFmpegOpusAudio(reader, pipe=True, bitrate=bitrate,
-                                            before_options=seek or None, options=options)
+            if copy:
+                # 🔋 2026-12-19: 유튜브 소리가 이미 Opus라 **다시 압축하지 않고 그대로** 보내요.
+                #    Fly 공유 CPU가 노래 재생 중 압축 때문에 바닥나서(잔고 0 → 스로틀) 끊기고
+                #    /재생이 3초 안에 응답을 못 했어요. 음량 필터는 압축할 때만 쓸 수 있어서
+                #    음량이 100%일 때만 이 길로 가요(바꾸면 이어 틀 때 압축으로 돌아가요).
+                inner = discord.FFmpegOpusAudio(reader, pipe=True, codec="copy",
+                                                before_options=seek or None, options=FFMPEG_OPTIONS)
+            else:
+                inner = discord.FFmpegOpusAudio(reader, pipe=True, bitrate=bitrate,
+                                                before_options=seek or None, options=options)
         else:
             # m3u8(HLS) 같은 건 여러 파일을 따라가야 해서 ffmpeg가 직접 받아요(예전 방식).
             reader = None
@@ -1375,6 +1419,7 @@ class Music(commands.Cog):
                                             before_options=f"{FFMPEG_BEFORE_OPTIONS} {seek}".strip(),
                                             options=options)
         source = TimedOpusSource(inner, start=start, label=track.title[:40], reader=reader)
+        source.copied = copy and reader is not None
         state.source = source
 
         def _after(error):
@@ -1536,7 +1581,11 @@ class Music(commands.Cog):
     @app_commands.describe(검색어="재생할 노래 제목 또는 유튜브 링크")
     @require_karaoke_channel(play=True)
     async def play(self, interaction: discord.Interaction, 검색어: str):
-        await interaction.response.defer()
+        # 🎤 노래방(리모컨이 맡는 방)이면 안내·검색 결과를 본인에게만 → 리모컨 채널이 깔끔해요.
+        #    defer 전에 정해야 해서 여기서 봐요(설정 파일 한 번 읽는 가벼운 검사, DB·유튜브 안 물어요).
+        voice = getattr(interaction.user, "voice", None)
+        private = self._panel_covers(voice.channel if voice is not None else None)
+        await interaction.response.defer(ephemeral=private)
 
         if (
             not isinstance(interaction.user, discord.Member)
@@ -1546,7 +1595,7 @@ class Music(commands.Cog):
             await interaction.followup.send("❌ 먼저 음성채널에 들어가주세요.")
             return
 
-        await self.request_song(interaction, interaction.user.voice.channel, 검색어, private=False)
+        await self.request_song(interaction, interaction.user.voice.channel, 검색어, private=private)
 
     async def request_song(self, interaction: discord.Interaction, voice_channel, query: str,
                            *, private: bool) -> None:
