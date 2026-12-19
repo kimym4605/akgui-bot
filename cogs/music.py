@@ -29,6 +29,7 @@ import io
 import os
 import random
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -128,6 +129,11 @@ def _install_cookies(bot=None) -> str | None:
     _cookie_state["path"] = path
     count = len(_cookie_lines(text))
     log.info(f"🍪 유튜브 쿠키 {count}개로 로그인해서 물어요")
+    # 로그인하면 yt-dlp가 JS로 서명을 풀어야 해요 — deno 없으면 모든 곡이 "format is not available".
+    if shutil.which("deno"):
+        log.info("🍪 JS 실행기 deno 있음")
+    else:
+        log.error("🍪 JS 실행기 deno가 없어요 — 쿠키로 물으면 곡을 못 받아요(Dockerfile 확인)")
     return path
 
 
