@@ -3,6 +3,7 @@
 쓰는 법 (봇 폴더에서):
     python scripts/set_yt_cookies.py <cookies.txt 경로>            # 확인 후 Fly에 넣기(봇 재시작됨)
     python scripts/set_yt_cookies.py <cookies.txt 경로> --check    # 형식만 확인, 아무것도 안 넣음
+    python scripts/set_yt_cookies.py <cookies.txt 경로> --stage    # 넣기만, 다음 flyctl deploy 때 적용
 
 cookies.txt 뽑는 법(yt-dlp 공식 안내 방식):
   1. 크롬 시크릿 창을 열고 **노래방 전용 구글 계정**으로 유튜브에 로그인
@@ -60,9 +61,10 @@ def main() -> int:
         print("✅ 형식 확인만 했어요(아무것도 안 넣음).")
         return 0
     b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
-    print("⏳ Fly에 넣는 중… (봇이 다시 시작돼요)")
-    r = subprocess.run(["flyctl", "secrets", "import"], input=f"YTDL_COOKIES_B64={b64}\n",
-                       text=True, encoding="utf-8")
+    stage = "--stage" in sys.argv   # 넣기만 하고 재시작 안 함 → 다음 `flyctl deploy` 때 적용
+    print("⏳ Fly에 넣는 중… " + ("(대기만 — 다음 배포 때 적용)" if stage else "(봇이 다시 시작돼요)"))
+    cmd = ["flyctl", "secrets", "import"] + (["--stage"] if stage else [])
+    r = subprocess.run(cmd, input=f"YTDL_COOKIES_B64={b64}\n", text=True, encoding="utf-8")
     if r.returncode != 0:
         print("❌ flyctl secrets import 실패")
         return r.returncode
