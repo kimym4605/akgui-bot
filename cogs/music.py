@@ -1068,9 +1068,14 @@ class Music(commands.Cog):
                     await old_channel.get_partial_message(int(old["message"])).delete()
                 except discord.HTTPException:
                     pass
+        # 2026-12-19: '🎤 노래방' 카테고리에 리모컨 글 채널 + 노래방 통화방을 같이 둬요(사용자 결정).
+        #   노래방 통화방 채팅이나 **같은 카테고리**의 채널이면 제자리예요.
         karaoke_id = _get_karaoke_channel_id()
-        note = ("" if karaoke_id is None or channel.id == karaoke_id
-                else f"\n⚠️ 여기는 노래방 통화방(<#{karaoke_id}>) 채팅이 아니에요. 버튼은 되지만 보통은 그 채팅에 올려요.")
+        karaoke_ch = interaction.guild.get_channel(karaoke_id) if karaoke_id else None
+        same_home = (karaoke_ch is None or channel.id == karaoke_ch.id
+                     or (channel.category_id is not None and channel.category_id == karaoke_ch.category_id))
+        note = ("" if same_home
+                else f"\n⚠️ 노래방 통화방(<#{karaoke_id}>)과 다른 곳이에요. 버튼은 되지만 보통은 노래방 카테고리의 리모컨 채널에 올려요.")
         await interaction.followup.send("🎤 노래방 리모컨을 올렸어요." + note, ephemeral=True)
 
     # ============================================================
