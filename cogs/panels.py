@@ -46,6 +46,7 @@ PANELS: dict[str, Panel] = {
     "party": Panel("📣 파티 구인", "cogs.party"),
     "party_casual": Panel("🎯 일반전 파티 구인", "cogs.party"),   # 같은 cog, 일반전이 미리 골라진 판
     "meetup": Panel("🎿 정모 참가 신청 (운영진)", "cogs.meetup"),
+    "karaoke": Panel("🎤 노래방 리모컨 (노래방 채팅에)", "cogs.music"),
     # 📰 패치노트는 게임마다 채널이 따로라 패널도 따로예요(같은 cog, 키 뒤쪽이 게임 키).
     "patch_val": Panel("🔫 발로 패치노트 (이 채널에 자동 게시)", "cogs.patch_notes"),
     "patch_lol": Panel("⚔️ 롤 패치노트 (이 채널에 자동 게시)", "cogs.patch_notes"),
@@ -65,7 +66,7 @@ class Panels(commands.Cog):
 
     @app_commands.command(
         name="패널",
-        description="[서버 소유자] 이 채널에 상설 패널을 박아둬요 (상점·낚시·카드·방·발로들·작전판·파티·정모·패치노트)",
+        description="[서버 소유자] 이 채널에 상설 패널을 박아둬요 (상점·낚시·카드·방·발로들·작전판·파티·정모·노래방·패치노트)",
     )
     @app_commands.describe(
         종류="올릴 패널",

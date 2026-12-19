@@ -39,9 +39,10 @@ from dataclasses import dataclass, field
 import discord
 import yt_dlp
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
-from utils import ops_alert, voice_status
+from utils import karaoke_panel, ops_alert, voice_status
+from utils.interaction_ack import ack
 from utils.channel_check import get_allowed_channel_id
 
 log = logging.getLogger(__name__)
@@ -575,6 +576,8 @@ class Track:
     stream: dict | None = field(default=None, repr=False)
     # 저장한 주소로 틀었는데 첫 소리도 못 받았을 때 새 주소로 한 번만 다시 틀어요.
     stream_retried: bool = False
+    # 🎤 리모컨 '내 곡 빼기'용(2026-12-19). 이름은 바뀔 수 있어서 ID로 봐요.
+    requester_id: int | None = None
 
     def fresh_stream(self, now: float | None = None) -> dict | None:
         """곡이 끝날 때까지 안 끊길 만큼 남은 저장 주소면 그걸, 아니면 None."""
@@ -617,6 +620,9 @@ class GuildMusicState:
     # 🛡️ 유튜브 차단으로 멈춘 대기열을 자동으로 다시 틀어본 횟수 · 그 예약 작업
     block_retries: int = 0
     retry_task: asyncio.Task | None = None
+    # 🎤 리모컨 패널(2026-12-19): 곡을 새로 틀 때마다 +1 → 바뀌면 패널을 맨 아래로 다시 올려요.
+    play_serial: int = 0
+    last_action: str | None = None   # "⏭️ 이름" — 버튼 답은 본인만 보여서 패널에 남겨요
 
 
 # ============================================================
@@ -696,6 +702,200 @@ async def _credit_karaoke_mission(requester, voice_channel, notify) -> None:
     await mission.on_action(requester.id, "karaoke_together", notify, requester)
 
 
+async def _tell(notify, text: str) -> None:
+    """🎤 리모컨이 있는 노래방에선 '예약했어요'를 채팅 대신 **신청한 사람에게만** 알려요."""
+    if not isinstance(notify, discord.Interaction):
+        return
+    try:
+        await notify.followup.send(text, ephemeral=True)
+    except discord.HTTPException:
+        pass
+
+
+# ============================================================
+# 🎤 노래방 리모컨 패널 (2026-12-19) — 화면은 utils/karaoke_panel.py
+# ============================================================
+# 영속 뷰라 봇 전체에 하나예요 → 상태는 self에 두지 않고 누를 때마다 Music cog에서 읽어요.
+PANEL_ADD = "akgui:karaoke:add"
+PANEL_PAUSE = "akgui:karaoke:pause"
+PANEL_SKIP = "akgui:karaoke:skip"
+PANEL_REPEAT = "akgui:karaoke:repeat"
+PANEL_SHUFFLE = "akgui:karaoke:shuffle"
+PANEL_MINE = "akgui:karaoke:mine"
+REPEAT_CYCLE = {REPEAT_OFF: REPEAT_ONE, REPEAT_ONE: REPEAT_ALL, REPEAT_ALL: REPEAT_OFF}
+
+
+def _music(interaction: discord.Interaction) -> "Music | None":
+    return interaction.client.get_cog("Music")
+
+
+class ReserveModal(discord.ui.Modal, title="🎤 곡 예약"):
+    query = discord.ui.TextInput(label="노래 제목 또는 유튜브 링크", placeholder="예) 아이유 밤편지",
+                                 max_length=200)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        cog = _music(interaction)
+        if cog is None or not await ack(interaction, ephemeral=True, thinking=True):
+            return
+        # 입력하는 사이에 방을 나갔거나 다른 방이 먼저 틀었을 수 있어서 한 번 더 봐요.
+        problem = cog.panel_access(interaction, reserve=True)
+        if problem:
+            await interaction.followup.send(problem, ephemeral=True)
+            return
+        await cog.request_song(interaction, interaction.user.voice.channel, str(self.query.value).strip(),
+                               private=True)
+
+
+class MyTracksView(discord.ui.View):
+    """🗑️ 내 곡 빼기 — 내가 예약한 곡만 골라서 빼요(본인에게만 보이는 메시지)."""
+
+    def __init__(self, cog: "Music", guild_id: int, user_id: int, tracks: list[Track]):
+        super().__init__(timeout=120)
+        self.cog, self.guild_id, self.user_id = cog, guild_id, user_id
+        self.tracks = {str(id(t)): t for t in tracks}
+        select = discord.ui.Select(placeholder="뺄 곡을 골라 주세요 (여러 곡 가능)",
+                                   min_values=1, max_values=len(self.tracks))
+        for key, t in self.tracks.items():
+            select.add_option(label=(t.title or "제목 없음")[:100], value=key,
+                              description=karaoke_panel.fmt_duration(t.duration))
+        select.callback = self._on_select
+        self.select = select
+        self.add_item(select)
+
+    async def _on_select(self, interaction: discord.Interaction):
+        state = self.cog.states.get(self.guild_id)
+        removed = []
+        if state is not None:
+            for key in self.select.values:
+                track = self.tracks.get(key)
+                # dataclass의 ==는 내용 비교라 같은 곡을 두 번 넣으면 엉뚱한 쪽이 빠져요 → `is`로 찾아요.
+                idx = next((i for i, t in enumerate(state.queue) if t is track), None)
+                if idx is not None:
+                    del state.queue[idx]
+                    removed.append(track.title)
+        if removed:
+            state.last_action = f"🗑️ {interaction.user.display_name}"
+            self.cog.kick_panel()
+            text = "🗑️ 뺐어요: " + ", ".join(f"**{karaoke_panel.clean_title(t, 40)}**" for t in removed)
+        else:
+            text = "이미 재생됐거나 빠진 곡이에요."
+        await interaction.response.edit_message(content=text, view=None)
+
+
+class KaraokePanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    async def _control(self, interaction: discord.Interaction) -> "tuple[Music, discord.VoiceClient] | None":
+        """조작 버튼 공통: 봇과 같은 방 사람만."""
+        cog = _music(interaction)
+        if cog is None:
+            await interaction.response.send_message("노래방이 잠깐 준비 중이에요.", ephemeral=True)
+            return None
+        problem = cog.panel_access(interaction, reserve=False)
+        if problem:
+            await interaction.response.send_message(problem, ephemeral=True)
+            return None
+        return cog, interaction.guild.voice_client
+
+    @discord.ui.button(label="곡 예약", emoji="➕", style=discord.ButtonStyle.primary, custom_id=PANEL_ADD, row=0)
+    async def add(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cog = _music(interaction)
+        if cog is None:
+            await interaction.response.send_message("노래방이 잠깐 준비 중이에요.", ephemeral=True)
+            return
+        problem = cog.panel_access(interaction, reserve=True)
+        if problem:
+            await interaction.response.send_message(problem, ephemeral=True)
+            return
+        if cog.yt_block_wait():
+            await interaction.response.send_message(cog._block_wait_text(), ephemeral=True)
+            return
+        await interaction.response.send_modal(ReserveModal())
+
+    @discord.ui.button(label="일시정지·재개", emoji="⏯️", style=discord.ButtonStyle.secondary,
+                       custom_id=PANEL_PAUSE, row=0)
+    async def pause(self, interaction: discord.Interaction, button: discord.ui.Button):
+        got = await self._control(interaction)
+        if got is None:
+            return
+        cog, vc = got
+        state = cog._get_state(interaction.guild.id)
+        if vc.is_paused():
+            if state.source is not None:
+                state.source.reset_clock()   # 멈춰 있던 시간을 '끊김'으로 세지 않게
+            vc.resume()
+            state.last_action = f"▶️ {interaction.user.display_name}"
+            text = "▶️ 다시 틀게요."
+        elif vc.is_playing():
+            vc.pause()
+            state.last_action = f"⏸️ {interaction.user.display_name}"
+            text = "⏸️ 일시정지했어요."
+        else:
+            text = "지금 나오는 곡이 없어요."
+        await interaction.response.send_message(text, ephemeral=True)
+        cog.kick_panel()
+
+    @discord.ui.button(label="스킵", emoji="⏭️", style=discord.ButtonStyle.secondary, custom_id=PANEL_SKIP, row=0)
+    async def skip(self, interaction: discord.Interaction, button: discord.ui.Button):
+        got = await self._control(interaction)
+        if got is None:
+            return
+        cog, vc = got
+        if not vc.is_playing() and not vc.is_paused():
+            await interaction.response.send_message("지금 나오는 곡이 없어요.", ephemeral=True)
+            return
+        state = cog._get_state(interaction.guild.id)
+        state.skip_repeat_once = True   # '한 곡 반복'이어도 이번엔 넘어가게
+        state.last_action = f"⏭️ {interaction.user.display_name}"
+        vc.stop()                       # after 콜백이 다음 곡을 틀어요
+        await interaction.response.send_message("⏭️ 건너뛸게요.", ephemeral=True)
+
+    @discord.ui.button(label="반복", emoji="🔁", style=discord.ButtonStyle.secondary, custom_id=PANEL_REPEAT, row=1)
+    async def repeat(self, interaction: discord.Interaction, button: discord.ui.Button):
+        got = await self._control(interaction)
+        if got is None:
+            return
+        cog, _vc = got
+        state = cog._get_state(interaction.guild.id)
+        state.repeat_mode = REPEAT_CYCLE.get(state.repeat_mode, REPEAT_OFF)
+        label = REPEAT_LABELS[state.repeat_mode]
+        state.last_action = f"{label} {interaction.user.display_name}"
+        await interaction.response.send_message(f"{label}(으)로 바꿨어요. 한 번 더 누르면 다음 설정으로 가요.",
+                                                ephemeral=True)
+        cog.kick_panel()
+
+    @discord.ui.button(label="섞기", emoji="🔀", style=discord.ButtonStyle.secondary, custom_id=PANEL_SHUFFLE, row=1)
+    async def shuffle(self, interaction: discord.Interaction, button: discord.ui.Button):
+        got = await self._control(interaction)
+        if got is None:
+            return
+        cog, _vc = got
+        state = cog._get_state(interaction.guild.id)
+        if len(state.queue) < 2:
+            await interaction.response.send_message("섞을 만큼 예약된 곡이 없어요.", ephemeral=True)
+            return
+        items = list(state.queue)
+        random.shuffle(items)
+        state.queue = deque(items)
+        state.last_action = f"🔀 {interaction.user.display_name}"
+        await interaction.response.send_message(f"🔀 예약 {len(items)}곡을 섞었어요.", ephemeral=True)
+        cog.kick_panel()
+
+    @discord.ui.button(label="내 곡 빼기", emoji="🗑️", style=discord.ButtonStyle.secondary,
+                       custom_id=PANEL_MINE, row=1)
+    async def mine(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cog = _music(interaction)
+        state = cog.states.get(interaction.guild.id) if cog is not None else None
+        mine = [t for t in (state.queue if state else []) if t.requester_id == interaction.user.id][:25]
+        if not mine:
+            await interaction.response.send_message("예약해 둔 내 곡이 없어요.", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"내가 예약한 곡 {len(mine)}개예요.", ephemeral=True,
+            view=MyTracksView(cog, interaction.guild.id, interaction.user.id, mine))
+
+
 class Music(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -703,10 +903,175 @@ class Music(commands.Cog):
         # 🛡️ 유튜브 차단은 서버(IP) 단위라 길드 상태가 아니라 봇 전체에 하나 둬요.
         self.yt_blocked_until = 0.0
         _install_cookies(bot)
+        # 🎤 리모컨 패널: 마지막으로 그린 모양(바뀔 때만 고쳐요)·그때의 곡 번호
+        self._panel_lock = asyncio.Lock()
+        self._panel_sig = None
+        self._panel_serial = None
+        self._panel_wake: asyncio.Event | None = None
 
     async def cog_load(self) -> None:
         # 쿠키 만료 경고는 yt-dlp 스레드에서 와요 → 알림을 넘길 이벤트 루프를 기억해 둬요.
         _cookie_state["loop"] = asyncio.get_running_loop()
+        self.bot.add_view(KaraokePanelView())     # 재시작해도 패널 버튼이 살아 있게
+        self._panel_wake = asyncio.Event()
+        self.panel_loop.start()
+
+    async def cog_unload(self) -> None:
+        self.panel_loop.cancel()
+
+    # ============================================================
+    # 🎤 노래방 리모컨 패널 (2026-12-19)
+    # ============================================================
+    def _panel_covers(self, voice_channel) -> bool:
+        """이 방의 노래를 리모컨 패널이 맡나 — 패널이 올라가 있고 그 방이 노래방이면.
+        맡으면 곡마다 오던 채팅 메시지를 안 보내요(`/방만들기` 방은 예전 그대로)."""
+        karaoke_id = _get_karaoke_channel_id()
+        return (voice_channel is not None and karaoke_id is not None
+                and voice_channel.id == karaoke_id and karaoke_panel.load_location() is not None)
+
+    def panel_access(self, interaction: discord.Interaction, *, reserve: bool) -> str | None:
+        """버튼을 눌러도 되면 None, 안 되면 본인에게 보여줄 안내문.
+        예약(reserve): **노래방 통화방 안**(사용자 결정) + 봇이 다른 방에서 노래 중이 아님.
+        조작: 봇과 같은 방(`require_karaoke_channel` ⒝와 같은 규칙)."""
+        member = interaction.user
+        here = member.voice.channel if isinstance(member, discord.Member) and member.voice else None
+        karaoke_id = _get_karaoke_channel_id()
+        room = f"<#{karaoke_id}>" if karaoke_id else "노래방 통화방"
+        vc = interaction.guild.voice_client if interaction.guild else None
+        bot_ch = getattr(vc, "channel", None)
+        if reserve:
+            if here is None or (karaoke_id is not None and here.id != karaoke_id):
+                return f"🎤 곡 예약은 {room}에 들어가서 해 주세요."
+            busy = self.busy_elsewhere(interaction.guild, here)
+            if busy is not None:
+                return f"🎤 지금 <#{busy.id}>에서 노래가 나오는 중이에요. 그쪽이 끝나면 예약할 수 있어요."
+            return None
+        if vc is None or bot_ch is None:
+            return "지금 노래가 안 나오고 있어요. **➕ 곡 예약**으로 먼저 곡을 넣어 주세요."
+        if here is None or here.id != bot_ch.id:
+            return f"봇은 지금 <#{bot_ch.id}>에 있어요. 그 방에 있는 사람만 조작할 수 있어요."
+        return None
+
+    def kick_panel(self) -> None:
+        """패널을 곧(1초 안) 다시 그려요. 여러 번 불러도 한 번만 고쳐요."""
+        if self._panel_wake is not None:
+            self._panel_wake.set()
+
+    def _panel_view_args(self, guild: discord.Guild) -> dict:
+        karaoke_id = _get_karaoke_channel_id()
+        vc = guild.voice_client
+        bot_ch = getattr(vc, "channel", None)
+        if bot_ch is not None and karaoke_id is not None and bot_ch.id != karaoke_id:
+            return {"current": None, "queue": [], "elsewhere_id": bot_ch.id, "karaoke_id": karaoke_id}
+        state = self.states.get(guild.id)
+        if state is None:
+            return {"current": None, "queue": [], "karaoke_id": karaoke_id}
+        blocked = bool(self.yt_block_wait()) or (state.retry_task is not None and not state.retry_task.done())
+        return {
+            "current": state.current,
+            "queue": list(state.queue),
+            "paused": bool(vc is not None and vc.is_paused()),
+            "repeat_label": REPEAT_LABELS[state.repeat_mode] if state.repeat_mode != REPEAT_OFF else None,
+            "volume_pct": int(round(state.volume * 100)),
+            "blocked": blocked and not (vc is not None and vc.is_playing()),
+            "karaoke_id": karaoke_id,
+            "last_action": state.last_action,
+        }
+
+    async def refresh_panel(self) -> None:
+        """바뀐 게 있으면 패널을 고쳐요. 새 곡이 시작됐으면 맨 아래로 다시 올려요(사용자 결정)."""
+        loc = karaoke_panel.load_location()
+        if loc is None:
+            return
+        channel = self.bot.get_channel(int(loc["channel"]))
+        if channel is None or not hasattr(channel, "send"):
+            return
+        guild = channel.guild
+        args = self._panel_view_args(guild)
+        state = self.states.get(guild.id)
+        serial = state.play_serial if state is not None and args.get("elsewhere_id") is None else None
+        cur, queue = args.get("current"), args.get("queue") or []
+        sig = (args.get("elsewhere_id"), serial, id(cur) if cur else None,
+               tuple(id(t) for t in queue), args.get("paused"), args.get("repeat_label"),
+               args.get("volume_pct"), args.get("blocked"), args.get("last_action"))
+        async with self._panel_lock:
+            if sig == self._panel_sig:
+                return
+            new_song = serial is not None and cur is not None and serial != self._panel_serial
+            embed = karaoke_panel.build_embed(**args)
+            message_id = int(loc["message"])
+            # 새 곡인데 패널 뒤로 다른 메시지가 쌓였으면 → 지우고 맨 아래에 다시 올려요.
+            repost = new_song and getattr(channel, "last_message_id", None) != message_id
+            try:
+                if repost:
+                    new = await channel.send(embed=embed, view=KaraokePanelView())
+                    karaoke_panel.save_location(channel.id, new.id)
+                    try:
+                        await channel.get_partial_message(message_id).delete()
+                    except discord.HTTPException:
+                        pass
+                else:
+                    await channel.get_partial_message(message_id).edit(embed=embed, view=KaraokePanelView())
+            except discord.NotFound:
+                # 누가 패널을 지웠으면 새로 올려요(버튼이 사라지면 안 되니까).
+                new = await channel.send(embed=embed, view=KaraokePanelView())
+                karaoke_panel.save_location(channel.id, new.id)
+            except discord.HTTPException as e:
+                log.warning(f"🎤 리모컨 패널을 못 고쳤어요: {e}")
+                return
+            self._panel_sig = sig
+            if serial is not None and cur is not None:
+                self._panel_serial = serial
+
+    @tasks.loop(seconds=0.5)   # 안에서 최대 5초 기다려요(아래)
+    async def panel_loop(self):
+        """5초마다(또는 kick_panel로 깨우면 곧바로) 패널이 지금 상태와 같은지 봐요.
+        모든 경로(곡 끝·퇴장·차단·/명령어)에 갱신을 일일이 달지 않아도 놓치지 않게요."""
+        try:
+            await asyncio.wait_for(self._panel_wake.wait(), timeout=5)
+            await asyncio.sleep(1)      # 연달아 바뀌는 걸 한 번에 모아서
+        except asyncio.TimeoutError:
+            pass
+        self._panel_wake.clear()
+        await self.refresh_panel()
+
+    @panel_loop.before_loop
+    async def before_panel_loop(self):
+        await self.bot.wait_until_ready()
+
+    @panel_loop.error
+    async def panel_loop_error(self, exc: BaseException):
+        log.error("🎤 리모컨 패널 루프가 멈췄어요 - 다시 시작해요", exc_info=exc)
+        self.panel_loop.restart()
+
+    async def panel(self, interaction: discord.Interaction):
+        """`/패널 종류:노래방` — 이 채널(노래방 채팅)에 리모컨을 올려요. 서버 소유자만."""
+        if not await ack(interaction, ephemeral=True):
+            return
+        if interaction.guild is None or interaction.user.id != interaction.guild.owner_id:
+            await interaction.followup.send("이 명령어는 서버 소유자만 쓸 수 있어요.", ephemeral=True)
+            return
+        channel = interaction.channel
+        if not isinstance(channel, (discord.TextChannel, discord.VoiceChannel)):
+            await interaction.followup.send("텍스트 채널이나 통화방 채팅에서 써 주세요.", ephemeral=True)
+            return
+        old = karaoke_panel.load_location()
+        embed = karaoke_panel.build_embed(**self._panel_view_args(interaction.guild))
+        message = await channel.send(embed=embed, view=KaraokePanelView())
+        karaoke_panel.save_location(channel.id, message.id)
+        self._panel_sig = None
+        log.info("🎤 노래방 리모컨 패널 게시: 채널 %s", channel.id)
+        if old and int(old["message"]) != message.id:
+            old_channel = self.bot.get_channel(int(old["channel"]))
+            if old_channel is not None:
+                try:
+                    await old_channel.get_partial_message(int(old["message"])).delete()
+                except discord.HTTPException:
+                    pass
+        karaoke_id = _get_karaoke_channel_id()
+        note = ("" if karaoke_id is None or channel.id == karaoke_id
+                else f"\n⚠️ 여기는 노래방 통화방(<#{karaoke_id}>) 채팅이 아니에요. 버튼은 되지만 보통은 그 채팅에 올려요.")
+        await interaction.followup.send("🎤 노래방 리모컨을 올렸어요." + note, ephemeral=True)
 
     # ============================================================
     # 헬퍼
@@ -905,12 +1270,15 @@ class Music(commands.Cog):
         state.stream_headers = dict(stream["headers"])
         state.stream_protocol = stream["protocol"]
         self._start_source(guild, state, track, stream["url"])
+        state.play_serial += 1
         log.info(f"🎶 재생 시작: {track.title[:40]} (남은 대기열 {len(state.queue)}곡"
                  f"{', 저장한 주소' if cached else ''})")
         # 🔊 채널 이름 아래에 지금 곡(2026-12-09). 실패해도 재생엔 영향 없어요.
         await voice_status.set_status(voice_client.channel, f"🎵 {track.title}")
 
-        if state.text_channel is not None:
+        if self._panel_covers(voice_client.channel):
+            self.kick_panel()          # 🎤 노래방은 곡마다 메시지 대신 리모컨 패널을 바꿔요
+        elif state.text_channel is not None:
             await state.text_channel.send(embed=_build_track_embed(track, status="🎶 지금 재생 중"))
 
     async def _pause_for_yt_block(self, guild: discord.Guild, state: GuildMusicState, track: Track) -> None:
@@ -1070,23 +1438,33 @@ class Music(commands.Cog):
             requester_name=requester_name,
             thumbnail=info.get("thumbnail"),
             stream=_stream_from_info(info),   # 🛡️ 틀 때 다시 묻지 않게 저장
+            requester_id=getattr(requester, "id", None),
         )
         voice_client = await self._join(guild, voice_channel)
         state.queue.append(track)
+        panel = self._panel_covers(voice_channel)
 
         if not voice_client.is_playing() and not voice_client.is_paused():
             # 차단으로 멈춰 있던 대기열이면 자동 재시도 대신 지금 바로 이어서 틀어요.
             if state.retry_task is not None and not state.retry_task.done():
                 state.retry_task.cancel()
             state.block_retries = 0
-            await text_channel.send(embed=_build_track_embed(track, status="🎵 대기열에 추가했어요"))
+            if panel:
+                await _tell(notify, f"🎶 **{karaoke_panel.clean_title(track.title, 60)}** 바로 틀게요!")
+            else:
+                await text_channel.send(embed=_build_track_embed(track, status="🎵 대기열에 추가했어요"))
             await self._play_next(guild)
         else:
             position = len(state.queue)
-            embed = _build_track_embed(
-                track, status="📋 대기열에 추가했어요", extra_field=("대기 순서", f"{position}번째")
-            )
-            await text_channel.send(embed=embed)
+            if panel:
+                await _tell(notify, f"📋 **{karaoke_panel.clean_title(track.title, 60)}** 예약했어요 "
+                                    f"({position}번째). 순서는 노래방 리모컨에서 볼 수 있어요.")
+                self.kick_panel()
+            else:
+                embed = _build_track_embed(
+                    track, status="📋 대기열에 추가했어요", extra_field=("대기 순서", f"{position}번째")
+                )
+                await text_channel.send(embed=embed)
         await _credit_karaoke_mission(requester, voice_channel, notify)
 
     async def add_playlist_and_play(
@@ -1118,6 +1496,7 @@ class Music(commands.Cog):
                     duration=entry.get("duration"),
                     requester_name=requester_name,
                     thumbnail=_entry_thumbnail(entry),
+                    requester_id=getattr(requester, "id", None),
                 )
             )
         added = len(tracks)
@@ -1132,7 +1511,11 @@ class Music(commands.Cog):
 
         skipped = len(entries) - added
         note = f" (최대 {MAX_PLAYLIST_TRACKS}곡까지만 담았어요)" if skipped > 0 else ""
-        await text_channel.send(f"📃 재생목록에서 **{added}곡**을 대기열에 추가했어요!{note}")
+        if self._panel_covers(voice_channel):
+            await _tell(notify, f"📃 재생목록에서 **{added}곡**을 예약했어요!{note}")
+            self.kick_panel()
+        else:
+            await text_channel.send(f"📃 재생목록에서 **{added}곡**을 대기열에 추가했어요!{note}")
 
         if not voice_client.is_playing() and not voice_client.is_paused():
             if state.retry_task is not None and not state.retry_task.done():
@@ -1158,22 +1541,30 @@ class Music(commands.Cog):
             await interaction.followup.send("❌ 먼저 음성채널에 들어가주세요.")
             return
 
-        voice_channel = interaction.user.voice.channel
+        await self.request_song(interaction, interaction.user.voice.channel, 검색어, private=False)
+
+    async def request_song(self, interaction: discord.Interaction, voice_channel, query: str,
+                           *, private: bool) -> None:
+        """검색어나 링크 하나를 받아 대기열에 넣어요. `/재생`과 🎤 리모컨 ➕ 예약이 같이 써요.
+        `interaction`은 이미 defer된 상태여야 해요. `private`면 안내를 본인에게만 보여요."""
         guild = interaction.guild
+
+        async def say(content, **kw):
+            return await interaction.followup.send(content, ephemeral=private, **kw)
 
         # 🛡️ 유튜브가 막은 직후엔 묻지 않아요 — 같은 링크를 거듭 넣으면 차단이 길어져요.
         if self.yt_block_wait():
-            await interaction.followup.send(self._block_wait_text())
+            await say(self._block_wait_text())
             return
 
-        if _is_url(검색어):
-            await interaction.followup.send("🔎 불러오는 중...")
+        if _is_url(query):
+            await say("🔎 불러오는 중...")
             try:
                 loop = asyncio.get_running_loop()
-                probed = await loop.run_in_executor(None, _probe_playlist_sync, 검색어)
+                probed = await loop.run_in_executor(None, _probe_playlist_sync, query)
             except Exception as e:  # noqa: BLE001
-                log.warning(f"🎤 링크 불러오기 실패: {검색어[:80]} — {str(e)[:200]}")
-                await self._report_fail(interaction.channel.send, "불러오기에 실패했어요", e)
+                log.warning(f"🎤 링크 불러오기 실패: {query[:80]} — {str(e)[:200]}")
+                await self._report_fail(say if private else interaction.channel.send, "불러오기에 실패했어요", e)
                 return
 
             entries = [e for e in probed.get("entries", []) if e] if isinstance(probed, dict) else []
@@ -1186,27 +1577,27 @@ class Music(commands.Cog):
                 # 영상 하나짜리 링크면 방금 받은 결과를 그대로 넘겨요(유튜브에 또 묻지 않게).
                 single = probed if isinstance(probed, dict) and not entries else None
                 await self.add_track_and_play(
-                    guild, voice_channel, interaction.channel, interaction.user.display_name, 검색어,
+                    guild, voice_channel, interaction.channel, interaction.user.display_name, query,
                     requester=interaction.user, notify=interaction, info=single,
                 )
             return
 
         try:
             loop = asyncio.get_running_loop()
-            results = await loop.run_in_executor(None, _search_sync, 검색어)
+            results = await loop.run_in_executor(None, _search_sync, query)
         except Exception as e:  # noqa: BLE001
-            log.warning(f"🎤 검색 실패: {검색어[:40]} — {str(e)[:200]}")
-            await self._report_fail(interaction.followup.send, "검색에 실패했어요", e)
+            log.warning(f"🎤 검색 실패: {query[:40]} — {str(e)[:200]}")
+            await self._report_fail(say, "검색에 실패했어요", e)
             return
 
         if not results:
-            await interaction.followup.send("검색 결과가 없어요.")
+            await say("검색 결과가 없어요.")
             return
 
         view = SongPickView(self, guild, voice_channel, interaction.user)
         for entry in results:
             view.add_option(entry)
-        message = await interaction.followup.send("🔎 검색 결과 중 하나를 골라주세요:", view=view)
+        message = await say("🔎 검색 결과 중 하나를 골라주세요:", view=view)
         view.message = message
 
     @app_commands.command(name="일시정지", description="지금 재생 중인 노래를 일시정지해요.")

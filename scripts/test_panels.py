@@ -60,8 +60,13 @@ async def main():
     from cogs import panels
 
     bot = commands.Bot(command_prefix="!", intents=discord.Intents.default())
+    if "yt_dlp" not in sys.modules:   # 로컬엔 yt_dlp가 없을 수 있어요(노래방 cog만 쓰는 것)
+        try:
+            import yt_dlp  # noqa: F401
+        except ImportError:
+            sys.modules["yt_dlp"] = SimpleNamespace(YoutubeDL=None)
     for name in ["akgui_shop", "fishing", "card_gacha", "room", "balodle", "tactics", "party", "meetup",
-                 "patch_notes", "panels"]:
+                 "patch_notes", "music", "panels"]:
         await bot.load_extension(f"cogs.{name}")
     hub = bot.get_cog("Panels")
     names = {c.name for c in bot.tree.get_commands()}
