@@ -510,6 +510,12 @@ CARDS: dict[str, list[dict]] = {
             "name": "피방악귀",
             "file": "l13.webp",
             "no": 13
+        },
+        {
+            "key": "l14",
+            "name": "커피악귀",
+            "file": "l14.webp",
+            "no": 14
         }
     ]
 }

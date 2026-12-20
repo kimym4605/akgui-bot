@@ -309,7 +309,8 @@ partial[all_keys("일반")[0]] = 4      # 같은 일반 4장
 s = card_store.summarize(partial)
 check("보유 종류 수", s["owned"] == 6, f"owned={s['owned']}")
 check("중복 포함 장수", s["cards"] == 9, f"cards={s['cards']}")
-check("등급별 레전드 5/13", s["per_grade"]["레전드"] == {"owned": 5, "total": 13})
+n_legend = len(all_keys("레전드"))  # 100일 전설 카드가 늘어나면 같이 늘어요
+check(f"등급별 레전드 5/{n_legend}", s["per_grade"]["레전드"] == {"owned": 5, "total": n_legend})
 check("등급별 에픽 0/30", s["per_grade"]["에픽"] == {"owned": 0, "total": 30})
 
 s = card_store.summarize({k: 1 for k in BY_KEY})
