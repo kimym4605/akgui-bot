@@ -748,11 +748,11 @@ class Attendance(commands.Cog):
         # 본인 카드만 봐요. 남의 프로필을 지정해서 꺼내보는 건 일부러 막아뒀어요.
         await send_profile_card(interaction, interaction.user)
 
-    # 노래방만 "명령어를 친 채널"이 아니라 "들어가 있는 음성채널"을 보기 때문에 음성채널을 받아요.
-    VOICE_GROUPS = {"karaoke"}
+    # 음성채널을 받는 그룹. 노래방(karaoke)이 유일했는데 2026-12-20 노래 기능을 없애서 지금은 비어 있어요.
+    VOICE_GROUPS: frozenset[str] = frozenset()
 
     @app_commands.command(name="채널설정", description="[서버 소유자 전용] 각 명령어를 쓸 수 있는 채널을 지정해요.")
-    @app_commands.describe(기능="채널을 지정할 명령어 그룹", 채널="이 그룹의 명령어를 허용할 채널 (노래방만 음성채널)")
+    @app_commands.describe(기능="채널을 지정할 명령어 그룹", 채널="이 그룹의 명령어를 허용할 채널")
     @app_commands.choices(기능=[
         app_commands.Choice(name="출석 명령어 (/출석)", value="attend"),
         app_commands.Choice(name="프로필·업적 (/프로필, /업적, /주간랭킹)", value="profile"),
@@ -767,12 +767,11 @@ class Attendance(commands.Cog):
         app_commands.Choice(name="즉석생성형 통화방 명령어 (/방만들기 등)", value="room"),
         app_commands.Choice(name="전적 조회 명령어 (/전적)", value="tier_lookup"),
         app_commands.Choice(name="발로란트 개인 상점 (/오상)", value="valorant_shop"),
-        app_commands.Choice(name="노래방 음성채널 (/재생 등) — 음성채널을 골라주세요", value="karaoke"),
         app_commands.Choice(name="❓ 봇 매니저 (질문을 적으면 답해주는 채널)", value="assistant"),
         app_commands.Choice(name="🔔 경기 결과 자동 알림 (끄려면 지정하지 마세요)", value="match_feed"),
         app_commands.Choice(name="💡 건의함 (/건의, /건의목록)", value="suggestion"),
         app_commands.Choice(name="📅 일정 (/일정, /일정목록)", value="event"),
-        # ⚠️ 선택지는 디스코드 한도가 25개예요. 지금 21개.
+        # ⚠️ 선택지는 디스코드 한도가 25개예요. 지금 18개.
         app_commands.Choice(name="🏆 주간결산 (🏅 주간MVP · 🎣 낚시 대회 발표)", value="weekly"),
     ])
     async def set_channel(

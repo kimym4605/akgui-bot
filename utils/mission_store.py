@@ -256,8 +256,7 @@ MISSIONS: dict[str, dict] = {
     },
     "karaoke_together": {
         # 🔵 시간: 통화방에 다른 사람이 있어야 해요 — '방 만들기'와 같은 칸이에요.
-        #    판정은 `cogs/music.py` — 곡이 **대기열에 실제로 들어간 뒤**, 신청한 사람이 있는
-        #    통화방에 봇 빼고 `VOICE_MIN_MEMBERS`명 이상일 때만이에요.
+        #    🪦 2026-12-20 은퇴(RETIRED_KEYS) — 판정하던 노래 기능(cogs/music.py)을 없앴어요.
         "rarity": "uncommon",   # 2026-11-26 추가 — 실측 없음
         "kind": "server", "target": 1,
         "title": "같이 노래 듣기",
@@ -340,7 +339,13 @@ MISSIONS: dict[str, dict] = {
     },
 }
 
-SERVER_KEYS = [k for k, v in MISSIONS.items() if v["kind"] == "server"]
+# 🪦 은퇴한 미션 — 더는 배정·리롤·안내 글에 안 나와요. **MISSIONS에서 지우지는 마세요.**
+#    그날 이미 배정된 문서(picks)가 `MISSIONS[key]`로 이름·보상을 찾아서, 지우면 `/미션`이 KeyError로 깨져요.
+#    - karaoke_together: 2026-12-20 악귀봇 노래 기능(cogs/music.py)을 없앴어요(유튜브가 Fly IP를 막아서
+#      곡 절반이 안 나옴 → 방장이 외부 노래봇을 데려오기로). 깰 방법이 없어져서 은퇴.
+RETIRED_KEYS = frozenset({"karaoke_together"})
+
+SERVER_KEYS = [k for k, v in MISSIONS.items() if v["kind"] == "server" and k not in RETIRED_KEYS]
 VALORANT_KEYS = [k for k, v in MISSIONS.items() if v["kind"] == "valorant"]
 
 # 🔞 성인 역할이 없으면 **배정 자체를 안 해요.**

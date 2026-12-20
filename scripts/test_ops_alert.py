@@ -117,45 +117,7 @@ async def run():
     check("1시간 뒤 재시작: 횟수 포함 DM", len(owner.dms) == 2 and "3번" in owner.dms[-1], owner.dms[-1])
     os.environ.pop("FLY_IMAGE_REF", None)
 
-    print("[6] 노래방 차단 → 알림 연결")
-    if "yt_dlp" not in sys.modules:
-        try:
-            import yt_dlp  # noqa: F401
-        except ImportError:
-            sys.modules["yt_dlp"] = types.SimpleNamespace(YoutubeDL=None)
-    from cogs import music
-    sent = []
-
-    def fake_notify(b, kind, text, **kw):
-        sent.append((kind, text))
-    music.ops_alert.notify = fake_notify
-    bot = types.SimpleNamespace(loop=asyncio.get_running_loop(), get_guild=lambda gid: None)
-    cog = music.Music(bot)
-    guild = types.SimpleNamespace(id=3, voice_client=None)
-    state = cog._get_state(3)
-    t = music.Track("곡", "w", 100, "r")
-    await cog._pause_for_yt_block(guild, state, t)
-    check("첫 차단 → karaoke_block", [k for k, _ in sent] == ["karaoke_block"] and "곡" in sent[0][1], sent)
-    await cog._pause_for_yt_block(guild, state, state.queue.popleft())
-    await cog._pause_for_yt_block(guild, state, state.queue.popleft())
-    check("재시도 중엔 추가 알림 없음", len(sent) == 1, sent)
-    await cog._pause_for_yt_block(guild, state, state.queue.popleft())
-    check("3번 다 막힘 → karaoke_giveup", sent[-1][0] == "karaoke_giveup", sent)
-
-    sent.clear()
-
-    async def say(msg):
-        pass
-    await cog._report_fail(say, "불러오기에 실패했어요", Exception("Sign in to confirm you're not a bot"))
-    check("곡 넣다 차단 → karaoke_block", [k for k, _ in sent] == ["karaoke_block"], sent)
-    sent.clear()
-    await cog._report_fail(say, "불러오기에 실패했어요", Exception("Private video"))
-    check("다른 오류는 알림 없음", sent == [])
-    if state.retry_task is not None:
-        state.retry_task.cancel()
-    for task in (s.idle_task for s in cog.states.values()):
-        if task is not None:
-            task.cancel()
+    # [6] 노래방 차단 → 알림 연결: 2026-12-20 노래 기능(cogs/music.py)을 없애서 뺐어요.
 
 
 asyncio.run(run())

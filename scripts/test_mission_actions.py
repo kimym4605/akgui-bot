@@ -120,7 +120,10 @@ for key, target in (("attend_check", 1), ("catch_fish", 3), ("play_gamble", 1)):
         check(f"{key} kind=server", info["kind"] == "server", info["kind"])
         check(f"{key} target={target}", info["target"] == target, str(info.get("target")))
 # 🔄 2026-11-26: 8 → 11종 (발로들 풀기·카드 뽑기·같이 노래 듣기 추가)
-check("서버 미션이 11종", len(SERVER_KEYS) == 11, f"{len(SERVER_KEYS)}종")
+# 🔄 2026-12-20: 11 → 10종 (같이 노래 듣기 은퇴 — 노래 기능 삭제, RETIRED_KEYS)
+check("서버 미션이 10종", len(SERVER_KEYS) == 10, f"{len(SERVER_KEYS)}종")
+check("은퇴 미션은 배정 후보에 없음", not (mission_store.RETIRED_KEYS & set(SERVER_KEYS)))
+check("은퇴 미션도 MISSIONS엔 남음(옛 배정 문서용)", mission_store.RETIRED_KEYS <= set(MISSIONS))
 # 🔄 2026-11-24: 5 → 6종 (⚔️ 연승하기 `val_streak2` 추가)
 check("발로 미션은 6종", len(VALORANT_KEYS) == 6, f"{len(VALORANT_KEYS)}종")
 
@@ -129,7 +132,7 @@ print("\n2) 🔞 도박 미션은 성인이 아니면 배정 자체가 안 된�
 check("ADULT_ONLY_KEYS에 play_gamble", "play_gamble" in ADULT_ONLY_KEYS)
 check("비성인 풀에 play_gamble 없음", "play_gamble" not in server_keys_for(False))
 check("성인 풀에는 있음", "play_gamble" in server_keys_for(True))
-check("비성인 풀이 10종", len(server_keys_for(False)) == 10, f"{len(server_keys_for(False))}종")
+check("비성인 풀이 9종 (12/20 노래 미션 은퇴)", len(server_keys_for(False)) == 9, f"{len(server_keys_for(False))}종")
 
 # 🚨 여러 유저·날짜를 전부 돌려봐요. 한 조합만 보면 시드 운으로 통과해요.
 leaked = []
