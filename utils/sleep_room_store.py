@@ -55,18 +55,25 @@ async def all_docs() -> list[dict]:
     return await asyncio.to_thread(_all_sync)
 
 
-# ── 🌙 다른 방에서 잠든 사람 찾기 (2026-12-15) ─────────────────────────────────
-# 문서 하나 = 지금 숙면방 아닌 통화방에서 마이크를 끄고 있는 사람 한 명.
-#   since: 마이크를 끈 시각 · asked_at: 확인 메시지를 보낸 시각(None이면 아직)
-#   ask_channel/ask_message: 그 메시지(나중에 글을 고쳐요)
-# 마이크를 켜거나 통화에서 나가면 지워요.
+# ── 🌙 잠든 것 같아요 신고 (2026-12-21, 원래 12-15의 '마이크 끈 채 3시간' 자동 감지를 바꿈) ──
+# 문서 하나 = 같은 방 사람이 신고한 사람 한 명.
+#   channel_id: 신고 때 있던 통화방(다른 방으로 가거나 나가면 지워요)
+#   asked_at: 확인 메시지를 보낸 시각 — 있으면 '확인 기다리는 중'
+#   cooldown_until: 깨어 있다고 확인된 뒤 이 시각까지는 다시 신고 못 해요(asked_at은 None)
+#   reporter_id · ask_channel/ask_message(나중에 글을 고쳐요)
 _watch = _db["sleep_watch"]
 
 
-def _watch_start_sync(user_id: int, guild_id: int) -> None:
+def _watch_get_sync(user_id: int) -> dict | None:
+    return _watch.find_one({"_id": user_id})
+
+
+def _watch_report_sync(user_id: int, guild_id: int, channel_id: int, reporter_id: int,
+                       ask_channel: int | None, ask_message: int | None) -> None:
     _watch.update_one({"_id": user_id},
-                      {"$setOnInsert": {"since": _now(), "asked_at": None},
-                       "$set": {"guild_id": guild_id}},
+                      {"$set": {"guild_id": guild_id, "channel_id": channel_id, "reporter_id": reporter_id,
+                                "asked_at": _now(), "ask_channel": ask_channel, "ask_message": ask_message},
+                       "$unset": {"cooldown_until": ""}},
                       upsert=True)
 
 
@@ -74,52 +81,43 @@ def _watch_stop_sync(user_id: int) -> dict | None:
     return _watch.find_one_and_delete({"_id": user_id})
 
 
-def _watch_ask_due_sync(cutoff: datetime) -> list[dict]:
-    return list(_watch.find({"asked_at": None, "since": {"$lte": cutoff}}))
-
-
-def _watch_asked_sync(user_id: int, channel_id: int | None, message_id: int | None) -> None:
-    _watch.update_one({"_id": user_id}, {"$set": {"asked_at": _now(), "ask_channel": channel_id,
-                                                  "ask_message": message_id}})
-
-
 def _watch_move_due_sync(cutoff: datetime) -> list[dict]:
     return list(_watch.find({"asked_at": {"$ne": None, "$lte": cutoff}}))
 
 
-def _watch_snooze_sync(user_id: int) -> dict | None:
-    """'아직 있어요' — 처음부터 다시 세요. 문서가 없으면(이미 옮겼거나 마이크를 켬) None."""
-    return _watch.find_one_and_update({"_id": user_id},
-                                      {"$set": {"since": _now(), "asked_at": None}})
+def _watch_awake_sync(user_id: int, until: datetime) -> dict | None:
+    """깨어 있음(✅ 또는 마이크를 만짐) — 확인 대기를 끝내고 잠깐 다시 신고 못 하게.
+    확인 기다리는 중이 아니면(이미 옮겼거나 이미 확인됨) None."""
+    return _watch.find_one_and_update({"_id": user_id, "asked_at": {"$ne": None}},
+                                      {"$set": {"asked_at": None, "cooldown_until": until}})
 
 
 def _watch_all_sync() -> list[dict]:
     return list(_watch.find())
 
 
-async def watch_start(user_id: int, guild_id: int) -> None:
-    await asyncio.to_thread(_watch_start_sync, user_id, guild_id)
+async def watch_get(user_id: int) -> dict | None:
+    return await asyncio.to_thread(_watch_get_sync, user_id)
+
+
+async def watch_report(user_id: int, guild_id: int, channel_id: int, reporter_id: int,
+                       ask_channel: int | None, ask_message: int | None) -> None:
+    await asyncio.to_thread(_watch_report_sync, user_id, guild_id, channel_id, reporter_id,
+                            ask_channel, ask_message)
 
 
 async def watch_stop(user_id: int) -> dict | None:
     return await asyncio.to_thread(_watch_stop_sync, user_id)
 
 
-async def watch_ask_due(cutoff: datetime) -> list[dict]:
-    return await asyncio.to_thread(_watch_ask_due_sync, cutoff)
-
-
-async def watch_asked(user_id: int, channel_id: int | None, message_id: int | None) -> None:
-    await asyncio.to_thread(_watch_asked_sync, user_id, channel_id, message_id)
-
-
 async def watch_move_due(cutoff: datetime) -> list[dict]:
     return await asyncio.to_thread(_watch_move_due_sync, cutoff)
 
 
-async def watch_snooze(user_id: int) -> dict | None:
-    return await asyncio.to_thread(_watch_snooze_sync, user_id)
+async def watch_awake(user_id: int, until: datetime) -> dict | None:
+    return await asyncio.to_thread(_watch_awake_sync, user_id, until)
 
 
 async def watch_all() -> list[dict]:
     return await asyncio.to_thread(_watch_all_sync)
+
