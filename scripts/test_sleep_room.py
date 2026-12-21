@@ -115,14 +115,23 @@ class Bot:
         bot = self
 
         class PM:
+            async def send(self, embed=None, **kw):     # 🗂️ 행정반 신고 기록 채널
+                bot.logs.append((cid, embed))
+                return Msg(type("LC", (), {"id": cid})())
+
             def get_partial_message(self, mid):
                 class P:
-                    async def edit(self, content=None, view=None):
-                        bot.edits.append(content)
+                    async def edit(self, content=None, view=None, embed=None):
+                        if embed is not None:
+                            bot.log_edits.append(embed)
+                        else:
+                            bot.edits.append(content)
                 return P()
         return PM()
 
     edits: list = []
+    logs: list = []
+    log_edits: list = []
 
 
 async def main():
@@ -352,6 +361,77 @@ async def main():
     e = sleep_room.panel_embed()
     check("패널 글", "잠든 사람" in e.title and "10분" in e.description)
     w.delete_many({})
+
+    print("[11] 🗂️ 신고 이력 — DB + 행정반 글")
+    reps = _db["sleep_reports"]
+    reps.delete_many({})
+    r1, s1, s2 = Member(110, vroom), Member(111, vroom, mute=True), Member(112, vroom)
+    g = Guild([r1, s1, s2], [vroom, SLEEP])
+    bot = Bot(g)
+    bot.edits, bot.logs, bot.log_edits = [], [], []
+    cog = sleep_room.SleepRoom(bot)
+    await cog._report(r1, s1)
+    doc = reps.find_one({"target_id": 111})
+    check("DB에 신고 기록", bool(doc) and doc["reporter_id"] == 110 and doc["result"] is None
+          and doc["delivered"] in ("DM", "채널") and doc["channel_name"] == "🗣️ 수다2", str(doc))
+    check("행정반 채널에 글", len(bot.logs) == 1 and bot.logs[0][0] == sleep_room.LOG_CHANNEL_ID, str(bot.logs))
+    emb = bot.logs[0][1]
+    vals = {f.name: f.value for f in emb.fields}
+    check("글: 알린 사람·대상·결과·7일 횟수", vals.get("알린 사람") == "<@110>" and vals.get("대상") == "<@111>"
+          and "기다리는 중" in vals.get("결과", "") and "1번 알림" in vals.get("알린 사람의 최근 7일", ""), str(vals))
+    check("글 위치 저장", reps.find_one({"_id": doc["_id"]}).get("log_message") == 777)
+    check("감시 문서에 report_id", w.find_one({"_id": 111}).get("report_id") == doc["_id"])
+    # 깨어 있음(마이크) → 결과 고침
+    await cog.on_voice_state_update(s1, VS(vroom, mute=True), VS(vroom))
+    check("결과 awake_voice", reps.find_one({"_id": doc["_id"]})["result"] == "awake_voice")
+    v2 = {f.name: f.value for f in bot.log_edits[-1].fields}
+    check("행정반 글 고침(깨어 있었음·깨어 있던 것 1번)", "깨어 있었음" in v2["결과"] and "**1번**" in v2["알린 사람의 최근 7일"], str(v2))
+    # 옮김
+    await cog._report(r1, s2)
+    w.update_one({"_id": 112}, {"$set": {"asked_at": datetime.now(timezone.utc) - timedelta(minutes=11)}})
+    await cog._move_due()
+    d2 = reps.find_one({"target_id": 112})
+    check("결과 moved", d2["result"] == "moved" and d2.get("done_at") is not None, str(d2))
+    check("2번 알림으로 셈", "2번 알림" in {f.name: f.value for f in bot.log_edits[-1].fields}["알린 사람의 최근 7일"])
+    # 취소(방을 나감)
+    s3 = Member(113, vroom)
+    g.members[113] = s3
+    s3.guild = g
+    await cog._report(r1, s3)
+    s3.voice = None
+    await cog.on_voice_state_update(s3, VS(vroom), VS(None))
+    check("결과 cancelled", reps.find_one({"target_id": 113})["result"] == "cancelled")
+    # 행정반 글이 실패해도 신고는 계속
+    class BadBot(Bot):
+        def get_partial_messageable(self, cid):
+            raise RuntimeError("채널 없음")
+    s4 = Member(114, vroom)
+    g2 = Guild([r1, s4], [vroom, SLEEP])
+    cog2 = sleep_room.SleepRoom(BadBot(g2))
+    r = await cog2._report(r1, s4)
+    check("행정반 실패해도 신고됨", "확인 메시지를 보냈어요" in r and w.find_one({"_id": 114}) is not None, r)
+    # ✅ 버튼
+    s5 = Member(115, vroom)
+    g.members[115] = s5
+    s5.guild = g
+    await cog._report(r1, s5)
+
+    class BtnResp:
+        async def defer(self, **kw):
+            pass
+
+    class BtnInter:
+        user = s5
+        response = BtnResp()
+        client = type("C", (), {"get_cog": lambda _s, n: cog})()
+
+        async def edit_original_response(self, **kw):
+            pass
+    await sleep_room.StillHereButton(115).callback(BtnInter())
+    check("✅ 버튼 → 결과 awake_button", reps.find_one({"target_id": 115})["result"] == "awake_button")
+    reps.delete_many({})
+    w.delete_many({})
+
 
 if __name__ == "__main__":
     asyncio.run(main())

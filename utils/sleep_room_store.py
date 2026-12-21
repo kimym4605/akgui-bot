@@ -69,10 +69,11 @@ def _watch_get_sync(user_id: int) -> dict | None:
 
 
 def _watch_report_sync(user_id: int, guild_id: int, channel_id: int, reporter_id: int,
-                       ask_channel: int | None, ask_message: int | None) -> None:
+                       ask_channel: int | None, ask_message: int | None, report_id=None) -> None:
     _watch.update_one({"_id": user_id},
                       {"$set": {"guild_id": guild_id, "channel_id": channel_id, "reporter_id": reporter_id,
-                                "asked_at": _now(), "ask_channel": ask_channel, "ask_message": ask_message},
+                                "asked_at": _now(), "ask_channel": ask_channel, "ask_message": ask_message,
+                                "report_id": report_id},
                        "$unset": {"cooldown_until": ""}},
                       upsert=True)
 
@@ -101,9 +102,9 @@ async def watch_get(user_id: int) -> dict | None:
 
 
 async def watch_report(user_id: int, guild_id: int, channel_id: int, reporter_id: int,
-                       ask_channel: int | None, ask_message: int | None) -> None:
+                       ask_channel: int | None, ask_message: int | None, report_id=None) -> None:
     await asyncio.to_thread(_watch_report_sync, user_id, guild_id, channel_id, reporter_id,
-                            ask_channel, ask_message)
+                            ask_channel, ask_message, report_id)
 
 
 async def watch_stop(user_id: int) -> dict | None:
@@ -120,4 +121,42 @@ async def watch_awake(user_id: int, until: datetime) -> dict | None:
 
 async def watch_all() -> list[dict]:
     return await asyncio.to_thread(_watch_all_sync)
+
+
+# ── 🗂️ 신고 이력 (2026-12-21, 사용자: "남용할 수 있으니 매니저가 확인할 수 있게") ──
+# 문서 하나 = 신고 한 건. 지우지 않아요(이력). 행정반 기록 채널 글은 이걸로 다시 그려요.
+#   reporter_id · target_id · guild_id · channel_id · channel_name · at · delivered(DM/채널/못 보냄)
+#   result: None(기다리는 중) | "awake_button" | "awake_voice" | "moved" | "cancelled" | "failed"
+#   done_at · log_channel/log_message(행정반 글)
+_reports = _db["sleep_reports"]
+
+
+def _report_add_sync(doc: dict) -> object:
+    return _reports.insert_one({**doc, "at": _now(), "result": None}).inserted_id
+
+
+def _report_set_sync(report_id, fields: dict) -> dict | None:
+    from pymongo import ReturnDocument
+    return _reports.find_one_and_update({"_id": report_id}, {"$set": fields},
+                                        return_document=ReturnDocument.AFTER)
+
+
+def _report_stats_sync(reporter_id: int, since: datetime) -> tuple[int, int]:
+    """이 사람이 since 뒤로 알린 횟수, 그중 상대가 깨어 있던 횟수."""
+    base = {"reporter_id": reporter_id, "at": {"$gte": since}}
+    total = _reports.count_documents(base)
+    awake = _reports.count_documents({**base, "result": {"$in": ["awake_button", "awake_voice"]}})
+    return total, awake
+
+
+async def report_add(doc: dict):
+    return await asyncio.to_thread(_report_add_sync, doc)
+
+
+async def report_set(report_id, **fields) -> dict | None:
+    return await asyncio.to_thread(_report_set_sync, report_id, fields)
+
+
+async def report_stats(reporter_id: int, since: datetime) -> tuple[int, int]:
+    return await asyncio.to_thread(_report_stats_sync, reporter_id, since)
 

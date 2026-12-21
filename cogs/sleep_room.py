@@ -31,6 +31,9 @@
 - ✅ 누르거나, 기다리는 동안 마이크·헤드셋·화면 공유·카메라를 만지면 깨어 있는 걸로 봐요 →
   `AWAKE_COOLDOWN`(30분) 동안 다시 신고 못 해요(같은 사람을 계속 깨우는 장난 막기).
 - 기다리는 동안 다른 방으로 가거나 나가면 취소.
+- 🗂️ **신고 이력**(사용자 결정 12/21): 남용을 막으려고 신고마다 DB `sleep_reports`에 남기고, 행정반
+  `#🌙｜잠든사람-신고기록`(운영진만 보임)에 글 하나 → 결과가 나오면 그 글을 고쳐요. 알린 사람의 최근 7일
+  신고 수와 그중 상대가 깨어 있던 수를 같이 적어요(장난 신고가 많으면 거기서 보여요). 모두에게는 안 보여요.
 - Presence Intent(자리 비움·게임 중)는 안 써요 — 포털에서 안 켠 채 코드에 넣으면 봇이 접속을 못 해요.
 
 ## 켜질 때 맞추기
@@ -42,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 
 import discord
@@ -56,6 +60,36 @@ log = logging.getLogger(__name__)
 SLEEP_LIMIT = timedelta(hours=2)        # 사용자 결정 2026-12-15
 ANSWER_WAIT = timedelta(minutes=10)
 AWAKE_COOLDOWN = timedelta(minutes=30)  # 깨어 있다고 확인된 뒤 다시 신고 못 하는 시간
+
+# 🗂️ 행정반 `#🌙｜잠든사람-신고기록` (운영진 역할만 보임, 2026-12-21 생성). 바꾸려면 Fly secret으로.
+DEFAULT_LOG_CHANNEL_ID = 1584584870766841906
+LOG_CHANNEL_ID = int(os.getenv("SLEEP_REPORT_LOG_CHANNEL_ID") or DEFAULT_LOG_CHANNEL_ID)
+STATS_WINDOW = timedelta(days=7)
+RESULT_TEXT = {
+    None: ("⏳ 확인 기다리는 중", 0xF1C40F),
+    "awake_button": ("✅ 깨어 있었음 — ✅ 버튼을 누름", 0x2ECC71),
+    "awake_voice": ("✅ 깨어 있었음 — 마이크·헤드셋 등을 만짐", 0x2ECC71),
+    "moved": ("😴 대답이 없어 숙면방으로 옮김", 0x5865F2),
+    "cancelled": ("↩️ 취소 — 확인 전에 방을 나가거나 옮김", 0x95A5A6),
+    "failed": ("⚠️ 옮기지 못함 (권한·숙면방 없음 등)", 0xE74C3C),
+}
+
+
+def log_embed(rep: dict, total: int, awake: int) -> discord.Embed:
+    """행정반 신고 기록 글 하나. 멘션은 글 안에서만 보이고 알림은 안 가요(allowed_mentions none)."""
+    result, color = RESULT_TEXT.get(rep.get("result"), RESULT_TEXT[None])
+    if rep.get("done_at"):
+        result += f" · <t:{int(_aware(rep['done_at']).timestamp())}:t>"
+    e = discord.Embed(title="🌙 잠든 사람 신고", color=color, timestamp=_aware(rep["at"]))
+    e.add_field(name="알린 사람", value=f"<@{rep['reporter_id']}>", inline=True)
+    e.add_field(name="대상", value=f"<@{rep['target_id']}>", inline=True)
+    e.add_field(name="통화방", value=rep.get("channel_name") or "?", inline=True)
+    e.add_field(name="확인 알림", value=rep.get("delivered") or "?", inline=True)
+    e.add_field(name="결과", value=result, inline=False)
+    warn = " ⚠️" if awake >= 3 else ""
+    e.add_field(name="알린 사람의 최근 7일",
+                value=f"{total}번 알림 · 그중 상대가 깨어 있던 것 **{awake}번**{warn}", inline=False)
+    return e
 
 
 def in_sleep_room(state: discord.VoiceState | None) -> bool:
@@ -108,6 +142,9 @@ class StillHereButton(discord.ui.DynamicItem[discord.ui.Button], template=r"akgu
             log.info("🌙 확인 글 고치기 실패 %s: %s", self.uid, error)
         if doc:
             log.info("🌙 계속 이용 확인(✅): %s", self.uid)
+            cog = interaction.client.get_cog("SleepRoom")
+            if cog is not None:
+                await cog._close_report(doc, "awake_button")
 
 
 def _ask_view(uid: int) -> discord.ui.View:
@@ -135,7 +172,7 @@ def panel_embed() -> discord.Embed:
             "2. 지금 방에 있는 사람 목록에서 고르면 끝이에요 (나만 보여요)\n\n"
             f"그 사람에게 \"아직 계세요?\" 확인이 가고, **{wait}분** 안에 대답이 없으면 😴 숙면방으로 옮겨요.\n"
             f"숙면방은 {hours}시간 뒤 자동으로 나가져요 — 폰·컴퓨터가 밤새 켜져 있지 않게요.\n"
-            "-# 누가 알렸는지는 본인에게 알려 주지 않아요 · 깨어 있던 사람은 30분 동안 다시 알릴 수 없어요"),
+            "-# 누가 알렸는지는 본인에게 알려 주지 않아요(기록은 운영진이 확인해요) · 깨어 있던 사람은 30분 동안 다시 알릴 수 없어요"),
         color=0x5865F2,
     )
 
@@ -283,16 +320,56 @@ class SleepRoom(commands.Cog):
                                                                                       roles=False))
                 except discord.HTTPException as error:
                     log.warning("🌙 확인 메시지를 못 보냈어요 %s: %s", member.id, error)
+            where = ("DM" if msg and isinstance(msg.channel, discord.DMChannel) else ("채널" if msg else "못 보냄"))
+            report_id = await self._open_report(reporter, member, theirs, where)
             await sleep_room_store.watch_report(member.id, member.guild.id, theirs.id, reporter.id,
-                                                msg.channel.id if msg else None, msg.id if msg else None)
-        where = ("DM" if msg and isinstance(msg.channel, discord.DMChannel) else ("채널" if msg else "못 보냄"))
+                                                msg.channel.id if msg else None, msg.id if msg else None,
+                                                report_id)
         log.info("🌙 잠든 것 같아요: %s → %s ('%s', %s)", reporter.id, member.id, theirs.name, where)
         if msg is None:
             return (f"**{member.display_name}**님에게 알림을 못 보냈어요. "
                     f"{wait}분 동안 마이크를 만지지 않으면 그대로 😴 숙면방으로 옮겨요.")
         how = "DM으로" if where == "DM" else "이 통화방 채팅에"
         return (f"🌙 **{member.display_name}**님에게 {how} 확인 메시지를 보냈어요. "
-                f"{wait}분 안에 대답이 없으면 😴 숙면방으로 옮겨요. (누가 알렸는지는 안 알려요)")
+                f"{wait}분 안에 대답이 없으면 😴 숙면방으로 옮겨요. (누가 알렸는지는 상대에게 안 알려요 · 기록은 운영진이 확인해요)")
+
+    # ------------------------------------------------------------------ 🗂️ 신고 이력
+
+    async def _open_report(self, reporter, member, room, delivered: str):
+        """신고 한 건을 DB에 남기고 행정반에 글을 올려요. 실패해도 신고 자체는 계속돼요."""
+        try:
+            report_id = await sleep_room_store.report_add({
+                "reporter_id": reporter.id, "target_id": member.id, "guild_id": member.guild.id,
+                "channel_id": room.id, "channel_name": room.name, "delivered": delivered})
+        except Exception:
+            log.exception("🗂️ 신고 이력 저장 실패: %s → %s", reporter.id, member.id)
+            return None
+        rep = {"reporter_id": reporter.id, "target_id": member.id, "channel_name": room.name,
+               "delivered": delivered, "at": datetime.now(timezone.utc), "result": None}
+        try:
+            total, awake = await sleep_room_store.report_stats(reporter.id, datetime.now(timezone.utc) - STATS_WINDOW)
+            msg = await self.bot.get_partial_messageable(LOG_CHANNEL_ID).send(
+                embed=log_embed(rep, total, awake), allowed_mentions=discord.AllowedMentions.none())
+            await sleep_room_store.report_set(report_id, log_channel=LOG_CHANNEL_ID, log_message=msg.id)
+        except Exception as error:
+            log.warning("🗂️ 행정반 신고 기록 글 실패: %s", error)
+        return report_id
+
+    async def _close_report(self, doc: dict, result: str):
+        """확인 결과를 이력에 적고 행정반 글을 고쳐요."""
+        report_id = doc.get("report_id")
+        if report_id is None:
+            return
+        try:
+            rep = await sleep_room_store.report_set(report_id, result=result, done_at=datetime.now(timezone.utc))
+            if not rep or not rep.get("log_message"):
+                return
+            total, awake = await sleep_room_store.report_stats(rep["reporter_id"],
+                                                               datetime.now(timezone.utc) - STATS_WINDOW)
+            ch = self.bot.get_partial_messageable(rep["log_channel"])
+            await ch.get_partial_message(rep["log_message"]).edit(embed=log_embed(rep, total, awake))
+        except Exception as error:
+            log.warning("🗂️ 신고 결과 기록 실패 %s: %s", report_id, error)
 
     # ------------------------------------------------------------------ 이벤트
 
@@ -317,14 +394,17 @@ class SleepRoom(commands.Cog):
                 return
             if after.channel is None or after.channel.id != doc.get("channel_id"):
                 doc = await sleep_room_store.watch_stop(member.id)      # 나갔거나 다른 방 → 취소
-                if doc and doc.get("asked_at") and doc.get("ask_message"):
-                    await self._edit_ask(doc, "✅ 확인됐어요. 이 메시지는 무시해도 돼요.")
+                if doc and doc.get("asked_at"):
+                    if doc.get("ask_message"):
+                        await self._edit_ask(doc, "✅ 확인됐어요. 이 메시지는 무시해도 돼요.")
+                    await self._close_report(doc, "cancelled")
             elif doc.get("asked_at") and _awake_signal(before, after):
                 doc = await sleep_room_store.watch_awake(member.id, datetime.now(timezone.utc) + AWAKE_COOLDOWN)
                 if doc:
                     log.info("🌙 계속 이용 확인(마이크 등): %s", member.id)
                     if doc.get("ask_message"):
                         await self._edit_ask(doc, "✅ 깨어 계신 걸 확인했어요. 이 메시지는 무시해도 돼요.")
+                    await self._close_report(doc, "awake_voice")
         except Exception:
             log.exception("🌙 신고 기록 처리 실패: %s", member.id)
 
@@ -358,6 +438,8 @@ class SleepRoom(commands.Cog):
             room = getattr(getattr(member, "voice", None), "channel", None)
             if room is None or room.id != doc.get("channel_id"):   # 옛 '마이크 3시간' 문서도 여기서 지워져요
                 await sleep_room_store.watch_stop(doc["_id"])
+                if doc.get("asked_at"):
+                    await self._close_report(doc, "cancelled")
             else:
                 kept += 1
         log.info("😴 숙면방 맞추기: 숙면방 %d명 · 신고 확인 중 %d명", len(present), kept)
@@ -395,17 +477,21 @@ class SleepRoom(commands.Cog):
             member = self._member(doc)
             room = getattr(getattr(member, "voice", None), "channel", None)
             if room is None or room.id != doc.get("channel_id") or is_sleep_room(room.name):
+                await self._close_report(doc, "cancelled")
                 continue
             target = sleep_room_of(member.guild)
             if target is None:
                 log.warning("🌙 숙면방을 못 찾았어요 — 옮기지 않아요")
+                await self._close_report(doc, "failed")
                 continue
             try:
                 await member.move_to(target, reason="🌙 잠든 것 같다는 알림 — 확인 대답이 없어 숙면방으로")
             except discord.HTTPException as error:
                 log.warning("🌙 숙면방으로 옮기기 실패 %s: %s", member.id, error)
+                await self._close_report(doc, "failed")
                 continue
             log.info("🌙 숙면방으로 옮김: %s (신고 %s)", member.id, doc.get("reporter_id"))
+            await self._close_report(doc, "moved")
             if doc.get("ask_message"):
                 await self._edit_ask(doc, "😴 대답이 없어서 숙면방으로 옮겼어요. 깨어 있으면 원래 방으로 다시 들어가세요!")
 
