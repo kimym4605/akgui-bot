@@ -28,7 +28,9 @@
   누가 신고했는지는 본인에게 안 알려요(로그에만 남겨요).
 - `ANSWER_WAIT`(10분) 안에 ✅를 안 누르면 **숙면방으로 옮겨요** → 그 뒤는 숙면방 2시간 규칙.
   ⭐ "안 누르면 옮김"인 이유: 자는 사람은 못 눌러요. 장난 신고도 누르면 끝이라 안전해요.
-- ✅ 누르거나, 기다리는 동안 마이크·헤드셋·화면 공유·카메라를 만지면 깨어 있는 걸로 봐요 →
+- 📺 화면 공유·카메라를 켠 사람도 알릴 수 있어요 — 켠 채 잠드는 사람이 있어서요(12/22 건의, 처음엔 막았어요).
+- ✅ 누르거나, 기다리는 동안 마이크·헤드셋을 만지거나 화면 공유·카메라를 **켜면** 깨어 있는 걸로 봐요
+  (화면 공유·카메라가 **꺼지는 건** 폰이 잠기면 저절로도 일어나서 안 셈) →
   `AWAKE_COOLDOWN`(30분) 동안 다시 신고 못 해요(같은 사람을 계속 깨우는 장난 막기).
 - 기다리는 동안 다른 방으로 가거나 나가면 취소.
 - 🗂️ **신고 이력**(사용자 결정 12/21): 남용을 막으려고 신고마다 DB `sleep_reports`에 남기고, 행정반
@@ -102,9 +104,14 @@ def _is_afk(channel) -> bool:
 
 
 def _awake_signal(before: discord.VoiceState, after: discord.VoiceState) -> bool:
-    """마이크·헤드셋·화면 공유·카메라를 본인이 만졌는지 — 자는 사람은 못 해요."""
-    return any(getattr(before, k, False) != getattr(after, k, False)
-               for k in ("self_mute", "self_deaf", "self_stream", "self_video"))
+    """본인이 깨어서 만졌는지 — 자는 사람은 못 해요.
+
+    마이크·헤드셋은 켜든 끄든 깨어 있는 걸로 봐요. 📺 화면 공유·📷 카메라는 **켰을 때만** —
+    꺼지는 건 폰 화면이 잠기거나 앱이 뒤로 가면 저절로 일어나서, 자는 사람도 꺼질 수 있어요(12/22).
+    """
+    if any(getattr(before, k, False) != getattr(after, k, False) for k in ("self_mute", "self_deaf")):
+        return True
+    return any(not getattr(before, k, False) and getattr(after, k, False) for k in ("self_stream", "self_video"))
 
 
 def sleep_room_of(guild: discord.Guild) -> discord.VoiceChannel | None:
@@ -155,10 +162,16 @@ def _ask_view(uid: int) -> discord.ui.View:
 
 def _voice_tag(state: discord.VoiceState | None) -> str:
     if getattr(state, "self_deaf", False):
-        return "🎧 헤드셋 꺼짐"
-    if getattr(state, "self_mute", False):
-        return "🔇 마이크 꺼짐"
-    return "🎙️ 마이크 켜짐"
+        tag = "🎧 헤드셋 꺼짐"
+    elif getattr(state, "self_mute", False):
+        tag = "🔇 마이크 꺼짐"
+    else:
+        tag = "🎙️ 마이크 켜짐"
+    if getattr(state, "self_stream", False):
+        tag += " · 📺 화면 공유 중"
+    if getattr(state, "self_video", False):
+        tag += " · 📷 카메라 켜짐"
+    return tag
 
 
 def panel_embed() -> discord.Embed:
@@ -293,8 +306,7 @@ class SleepRoom(commands.Cog):
             return f"**{member.display_name}**님은 지금 같은 통화방에 없어요. 같은 방에 있는 사람만 알릴 수 있어요."
         if is_sleep_room(theirs.name) or _is_afk(theirs):
             return "이미 숙면방(또는 잠수방)에 있어요."
-        if getattr(member.voice, "self_stream", False) or getattr(member.voice, "self_video", False):
-            return f"**{member.display_name}**님은 화면 공유나 카메라를 켜고 있어서 깨어 있는 것 같아요."
+        # 📺 화면 공유·카메라를 켠 채 잠드는 사람도 있어서 막지 않아요(12/22 기능추천방 건의로 뺌).
         wait = int(ANSWER_WAIT.total_seconds() // 60)
         now = datetime.now(timezone.utc)
         async with self._report_lock:

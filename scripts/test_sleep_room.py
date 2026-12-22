@@ -6,6 +6,7 @@
 [3] 2시간 지난 사람만 내보내고, 이미 나간 사람은 기록만 지움
 [4] 켜질 때 맞추기
 [5]~[10] 🌙 잠든 사람 알리기(2026-12-21): 거르기, 대답 없으면 옮김, 깨어 있으면, DM 막힘, 켜질 때, 패널
+[7b] 📺 화면 공유·카메라 켠 채 잠든 사람도 신고됨, 저절로 꺼지는 건 깨어 있음으로 안 셈(2026-12-22)
 """
 import asyncio
 import os
@@ -204,9 +205,7 @@ async def main():
     other = TalkCh(4, "🎲 일탈게임방")
     rep, sleeper, far, botm = Member(80, room), Member(81, room), Member(82, other), Member(83, room, bot=True)
     nobody = Member(84)
-    streamer = Member(85, room)
-    streamer.voice = VS(room, stream=True)
-    g = Guild([rep, sleeper, far, botm, nobody, streamer], [room, other, SLEEP])
+    g = Guild([rep, sleeper, far, botm, nobody], [room, other, SLEEP])
     cog = sleep_room.SleepRoom(Bot(g))
     r = await cog._report(rep, botm)
     check("봇은 안 됨", "봇" in r, r)
@@ -216,8 +215,6 @@ async def main():
     check("신고자가 통화방에 없으면 안 됨", "통화방에 들어가" in r, r)
     r = await cog._report(rep, far)
     check("다른 방 사람은 안 됨", "같은 통화방에 없어요" in r, r)
-    r = await cog._report(rep, streamer)
-    check("화면 공유 중이면 안 됨", "깨어 있는" in r, r)
     check("걸러진 신고는 기록 없음", w.count_documents({}) == 0, str(list(w.find())))
 
     print("[6] 🌙 신고 → 대답 없으면 숙면방")
@@ -279,6 +276,37 @@ async def main():
     await cog._move_due()
     check("옮김", a4.moved is SLEEP and a1.moved == "안 옮김" and a3.moved == "안 옮김",
           f"{a4.moved} {a1.moved} {a3.moved}")
+    w.delete_many({})
+
+    print("[7b] 📺 화면 공유·카메라 켠 채 잠든 사람 (12/22 건의)")
+    s_on, c_on, s_new = Member(94, room), Member(95, room), Member(96, room)
+    s_on.voice = VS(room, stream=True)
+    c_on.voice = VS(room, video=True)
+    g = Guild([rep, s_on, c_on, s_new], [room, other, SLEEP])
+    bot = Bot(g)
+    bot.edits = []
+    cog = sleep_room.SleepRoom(bot)
+    r = await cog._report(rep, s_on)
+    check("화면 공유 중이어도 신고됨", "확인 메시지를 보냈어요" in r and len(s_on.dms) == 1, r)
+    r = await cog._report(rep, c_on)
+    check("카메라 켜져 있어도 신고됨", "확인 메시지를 보냈어요" in r and len(c_on.dms) == 1, r)
+    # 폰이 잠겨 화면 공유·카메라가 저절로 꺼짐 → 깨어 있는 걸로 안 봄
+    await cog.on_voice_state_update(s_on, VS(room, stream=True), VS(room))
+    await cog.on_voice_state_update(c_on, VS(room, video=True), VS(room))
+    check("화면 공유·카메라 꺼지는 건 안 셈",
+          w.find_one({"_id": 94})["asked_at"] is not None and w.find_one({"_id": 95})["asked_at"] is not None)
+    # 기다리는 동안 화면 공유를 새로 켬 → 깨어 있음
+    await cog._report(rep, s_new)
+    await cog.on_voice_state_update(s_new, VS(room), VS(room, stream=True))
+    check("화면 공유를 켜면 깨어 있음", w.find_one({"_id": 96})["asked_at"] is None)
+    w.update_many({}, {"$set": {"asked_at": datetime.now(timezone.utc) - timedelta(minutes=11)}})
+    w.update_one({"_id": 96}, {"$set": {"asked_at": None}})
+    s_on.voice, c_on.voice = VS(room), VS(room)
+    await cog._move_due()
+    check("대답 없으면 둘 다 숙면방으로", s_on.moved is SLEEP and c_on.moved is SLEEP and s_new.moved == "안 옮김",
+          f"{s_on.moved} {c_on.moved} {s_new.moved}")
+    check("목록 표시", sleep_room._voice_tag(VS(room, mute=True, stream=True)) == "🔇 마이크 꺼짐 · 📺 화면 공유 중"
+          and "📷 카메라 켜짐" in sleep_room._voice_tag(VS(room, video=True)))
     w.delete_many({})
 
     print("[8] 🌙 DM 막힌 사람 · 둘 다 실패")
