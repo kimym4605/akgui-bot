@@ -53,7 +53,7 @@ from aiohttp import WSMsgType, web
 from discord import app_commands
 from discord.ext import commands
 
-from utils import henrik_api, riot_account_store, settings_store, tactics, tactics_match, tactics_render
+from utils import henrik_api, profile_web, riot_account_store, scrim_web, settings_store, tactics, tactics_match, tactics_render
 from utils.interaction_ack import ack
 from utils.tactics_live import Hub
 from utils.custom_emoji import akg_icon
@@ -482,10 +482,11 @@ class Tactics(commands.Cog):
         except Exception:  # noqa: BLE001
             log.warning("🗺️ 전술판 색인을 만들지 못했어요", exc_info=True)
         try:
-            self._runner = web.AppRunner(
-                build_web_app(read_page(), lambda: self.session, poster=self.post_board,
-                              inviter=self.post_invite, namer=self.member_name, hub=self.hub),
-                access_log=None)
+            app = build_web_app(read_page(), lambda: self.session, poster=self.post_board,
+                                inviter=self.post_invite, namer=self.member_name, hub=self.hub)
+            profile_web.add_routes(app, self.find_member)   # 🪪 내전 경매 사이트에 프로필 카드 내주기
+            scrim_web.add_routes(app, self.find_member, lambda: self.session)   # ⚔️ 내전 전적 주고받기
+            self._runner = web.AppRunner(app, access_log=None)
             await self._runner.setup()
             await web.TCPSite(self._runner, "0.0.0.0", PORT).start()
             log.info("🌐 전술판 웹 서버: 포트 %s (%s)", PORT, BASE_URL)
@@ -514,6 +515,14 @@ class Tactics(commands.Cog):
                 return member.display_name[:24]
         user = self.bot.get_user(uid)
         return (user.display_name if user is not None else "멤버")[:24]
+
+    async def find_member(self, uid: int) -> discord.Member | None:
+        """서버 멤버(없으면 None). 여러 서버에 있으면 사람이 가장 많은 서버 쪽."""
+        for guild in sorted(self.bot.guilds, key=lambda g: g.member_count or 0, reverse=True):
+            member = guild.get_member(uid)
+            if member is not None:
+                return member
+        return None
 
     async def current(self, view_id: str) -> dict | None:
         """판 하나(누가 열어 두고 있으면 아직 저장 안 된 최신 상태로)."""

@@ -9,9 +9,8 @@
 
 ## 기록이 들어오는 경로
 
-**`/팀짜기` 결과 메시지의 승리 보고 버튼 하나뿐이에요.** 음성채널 인원으로 팀을 짠
-직후라 출전 명단이 그대로 손에 있어서, 버튼 한 번이면 양 팀 전원의 전적이 한꺼번에
-들어가요.
+**내전 경매 사이트의 경기 결과 기록 하나뿐이에요**(`utils/scrim_web.py`). 2026-12-26까지는
+`/팀짜기`의 승리 보고 버튼이었는데, 경매 사이트가 대신하게 되면서 없앴어요.
 
 ⚠️ `/베팅결과`에도 물려볼까 했는데 **일부러 안 했어요.** `bets` 문서에는 팀장 2명과
 코인을 건 사람만 있고 실제로 뛴 10명이 없어서, 거기서 기록하면 *팀장만 판수가 쌓여요*.
@@ -276,6 +275,10 @@ def _recent_matches_sync(user_id, limit: int) -> list[dict]:
     )
 
 
+def _latest_matches_sync(limit: int) -> list[dict]:
+    return list(_matches.find({}, {"stats": 0}).sort([("at", -1)]).limit(limit))
+
+
 def win_rate(doc: dict) -> float | None:
     """승률(0~100). 한 판도 안 했으면 None."""
     total = doc.get("wins", 0) + doc.get("losses", 0)
@@ -361,3 +364,13 @@ async def top(scope: str = SCOPE_ALL, limit: int = 10, min_matches: int = 1) -> 
 
 async def recent_matches(user_id, limit: int = 5) -> list[dict]:
     return await asyncio.to_thread(_recent_matches_sync, user_id, limit)
+
+
+async def latest_matches(limit: int = 10) -> list[dict]:
+    """서버 전체의 최근 경기(누구 것이든). 경매 사이트의 '지난 경기'에 써요."""
+    return await asyncio.to_thread(_latest_matches_sync, limit)
+
+
+async def find_by_note(note: str) -> dict | None:
+    """`note`가 똑같은 경기. 경매 사이트가 같은 경기를 두 번 보냈는지 볼 때 써요."""
+    return await asyncio.to_thread(_matches.find_one, {"note": note})
