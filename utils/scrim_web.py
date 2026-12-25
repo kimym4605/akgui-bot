@@ -9,6 +9,7 @@
 🚨 `PROFILE_TOKEN`을 아는 쪽(경매 사이트)만 쓸 수 있어요(`profile_web._allowed`).
 🚨 `key`는 경기마다 하나예요. 응답이 끊겨 사이트가 같은 경기를 다시 보내도 **두 번 기록하지 않아요**
    (경기 원본의 `note`에 남겨 두고 찾아봐요). 승패가 다르게 다시 오면 409로 거절해요.
+🚨 기록은 **운영진만** 할 수 있어요(`by`가 `staff_check.is_staff`가 아니면 403). 지울 수 없는 기록이라서예요.
 KDA는 HenrikDev에서 찾아요. 못 찾으면 몇 분 뒤 한 번만 더 찾아요.
 업적은 여기서 판정하지 않아요 — 본인이 `/프로필`이나 `/업적`을 볼 때 열리고 알려줘요.
 """
@@ -108,8 +109,9 @@ async def _attach_kda(store, fetcher, session, match_id, roster, prefer, at) -> 
     log.info("⚔️ 경매 사이트 경기의 KDA를 못 찾았어요 (match=%s)", match_id)
 
 
-def add_routes(app: web.Application, find_member, session, store=None, fetcher=None) -> None:
-    """`session()`은 HenrikDev를 부를 aiohttp 세션. `store`·`fetcher`는 테스트에서만 바꿔 끼워요."""
+def add_routes(app: web.Application, find_member, session, store=None, fetcher=None,
+               staff_getter=profile_web.is_staff) -> None:
+    """`session()`은 HenrikDev를 부를 aiohttp 세션. `store`·`fetcher`·`staff_getter`는 테스트에서만 바꿔 끼워요."""
     if store is None:
         from utils import scrim_record_store as store
     if fetcher is None:
@@ -152,15 +154,18 @@ def add_routes(app: web.Application, find_member, session, store=None, fetcher=N
                 or set(winners) & set(losers) or (map_name is not None and map_name not in MAPS)
                 or _ids([by]) is None):
             return reply({"error": "bad request"}, 400)
-        members = [await find_member(u) for u in winners + losers]
-        if any(m is None for m in members):
-            return reply({"error": "not a member"}, 400)
+        if not staff_getter(await find_member(int(by))):
+            return reply({"error": "not staff"}, 403)
         note = NOTE + key
         async with _LOCK:
             old = await store.find_by_note(note)
             if old is not None:
                 same = set(old["winners"]) == {str(u) for u in winners} and set(old["losers"]) == {str(u) for u in losers}
                 return reply({"ok": same, "again": True}, 200 if same else 409)
+            # 이미 기록된 경기인지 먼저 봐요 — 그 사이 누가 서버를 나갔어도 "기록됨"이라고 답해야 해요.
+            members = [await find_member(u) for u in winners + losers]
+            if any(m is None for m in members):
+                return reply({"error": "not a member"}, 400)
             match_id = await store.record_match(members[0].guild.id, winners, losers,
                                                 reported_by=int(by), note=note, map_name=map_name)
         if match_id is None:

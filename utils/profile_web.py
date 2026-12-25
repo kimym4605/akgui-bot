@@ -3,7 +3,8 @@
 경매에 나온 선수·팀장의 `/프로필` 카드를 사이트가 그대로 띄우려고 불러요. 사람이 여는 주소가 아니에요.
 
   - `GET /api/profile/{디스코드 ID}/card` → 카드 그림(WebP, 1000×630)
-  - `GET /api/profile/{디스코드 ID}/info` → `{"tier": "다이아몬드 2"}` (티어 역할이 없으면 null)
+  - `GET /api/profile/{디스코드 ID}/info` → `{"tier": "다이아몬드 2", "staff": false}` (티어 역할이 없으면 null,
+    staff는 운영진인지 — 사이트에서 경기 결과를 기록할 수 있는 사람)
 
 🚨 `PROFILE_TOKEN`(Fly secret, 경매 사이트와 같은 값)을 아는 쪽만 받을 수 있어요. 비어 있으면 늘 거절해요.
 🚨 업적은 판정하지 않아요(`evaluate_achievements=False`) — 남이 경매에서 카드를 봤다고 업적이 열리고
@@ -52,7 +53,13 @@ def tier_of(member) -> str | None:
     return tier_roles.tier_name_from_index(index) if index is not None else None
 
 
-def add_routes(app: web.Application, find_member, card_maker=make_card, tier_getter=tier_of) -> None:
+def is_staff(member) -> bool:
+    from utils import staff_check
+    return staff_check.is_staff(member)
+
+
+def add_routes(app: web.Application, find_member, card_maker=make_card, tier_getter=tier_of,
+               staff_getter=is_staff) -> None:
     """`find_member(uid) -> discord.Member | None` (서버 멤버가 아니면 None)."""
 
     async def handler(request: web.Request) -> web.Response:
@@ -62,7 +69,8 @@ def add_routes(app: web.Application, find_member, card_maker=make_card, tier_get
         if member is None:
             return web.json_response({"error": "not a member"}, status=404)
         if request.match_info["what"] == "info":
-            return web.json_response({"tier": tier_getter(member)}, headers={"Cache-Control": "no-store"})
+            return web.json_response({"tier": tier_getter(member), "staff": staff_getter(member)},
+                                     headers={"Cache-Control": "no-store"})
         card = None
         async with _LOCK:
             try:

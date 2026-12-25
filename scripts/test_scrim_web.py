@@ -95,7 +95,8 @@ async def main():
 
     scrim_web.RETRY_SECONDS = 0.05
     app = web.Application()
-    scrim_web.add_routes(app, find, lambda: "세션", store=store, fetcher=fetcher)
+    scrim_web.add_routes(app, find, lambda: "세션", store=store, fetcher=fetcher,
+                         staff_getter=lambda m: m is not None and m.id >= 50)
     async with TestClient(TestServer(app)) as c:
         async def call(method, path, body=None, token="tok"):
             r = await c.request(method, path, json=body, headers={"Authorization": f"Bearer {token}"})
@@ -131,6 +132,9 @@ async def main():
                {**good, "key": "room:2", "winners": ["1", "1"]}, {**good, "key": "room:2", "by": None}, [], {**good, "key": "room:2", "winners": ["²"]}]
         codes = [(await call("POST", "/api/scrim/result", x))[0] for x in bad]
         check("이상한 요청은 전부 400이고 기록 안 됨", codes == [400] * len(bad) and len(store.docs) == 1, codes)
+        codes = [(await call("POST", "/api/scrim/result", {**good, "key": k, "by": by}))[0]
+                 for k, by in (("room:2", "7"), ("room:2", "500"), ("room:1", "7"))]
+        check("운영진이 아니면 403이고 기록 안 됨", codes == [403] * 3 and len(store.docs) == 1, codes)
         check("맵 없이도 기록", (await call("POST", "/api/scrim/result", {**good, "key": "room:2", "map": None}))[0] == 200 and len(store.docs) == 2)
         store.broken = True
         check("DB가 끊기면 503", (await call("GET", "/api/scrim/player/1"))[0] == 503)

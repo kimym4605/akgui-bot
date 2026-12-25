@@ -52,7 +52,8 @@ async def maker(member):
 
 async def main():
     app = web.Application()
-    profile_web.add_routes(app, find, card_maker=maker, tier_getter=lambda m: "다이아몬드 2" if m.id == 1 else None)
+    profile_web.add_routes(app, find, card_maker=maker, tier_getter=lambda m: "다이아몬드 2" if m.id == 1 else None,
+                           staff_getter=lambda m: m.id == 1)
     async with TestClient(TestServer(app)) as c:
         async def get(path, token="비밀tok"):
             r = await c.get(path, headers={"Authorization": f"Bearer {token}"} if token is not None else {})
@@ -69,7 +70,8 @@ async def main():
         st, kind, body = await get("/api/profile/1/card", "tok")
         check("카드 그림", (st, kind, body) == (200, "image/webp", b"RIFFcard"), (st, kind))
         check("티어", b"\\ub2e4" in (await get("/api/profile/1/info", "tok"))[2])
-        check("티어 역할 없으면 null", (await get("/api/profile/2/info", "tok"))[2] == b'{"tier": null}')
+        check("티어 역할 없으면 null", (await get("/api/profile/2/info", "tok"))[2] == b'{"tier": null, "staff": false}')
+        check("운영진 표시", b'"staff": true' in (await get("/api/profile/1/info", "tok"))[2])
         check("서버 멤버가 아니면 404", (await get("/api/profile/500/card", "tok"))[0] == 404)
         check("그리다 오류 → 503", (await get("/api/profile/13/card", "tok"))[0] == 503)
         check("못 그림 → 503", (await get("/api/profile/14/card", "tok"))[0] == 503)
