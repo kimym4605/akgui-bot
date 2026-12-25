@@ -131,6 +131,7 @@ COG_GROUPS: dict[str, list[str]] = {
     "🛠️ 커뮤니티/운영": [
         "assistant",     # ❓ /도움 + 전용 채널 Q&A - 규칙 매칭 먼저, 못 잡으면 Claude(Haiku)
         "anti_spam",     # 🛡️ 해킹 계정 광고 도배 자동 삭제 + 타임아웃 + 방장-매니저 알림
+        "member_leave",  # 🚪 서버를 나간 사람을 방장-매니저에 무음으로 알림 (명령어 없음)
         "onboarding",    # 규칙 동의/온보딩
         "autorole",      # 자동 역할 부여
         "birthday",      # 생일 알림
