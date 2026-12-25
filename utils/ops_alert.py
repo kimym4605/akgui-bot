@@ -9,6 +9,7 @@ Claude 세션이 로그를 지켜볼 수는 있지만 세션을 닫으면 같이
 알리는 것:
 - (~2026-12-20) 🎤 노래방 유튜브 차단 — 노래 기능을 없애서 지금은 안 보내요
 - 🔁 배포가 아닌 재시작 = 죽었다 살아남 (bot.py on_ready → boot_check)
+- 💯 출석 100일 임박 (cogs/attend_remind.py, 하루 한 번 — 문제가 아니라서 제목이 달라요)
 - 🩺 메모리 여유 부족 · 스왑 고갈 (bot.py 워치독 스레드 → 이벤트 루프)
 
 ## 도배 방지
@@ -57,13 +58,20 @@ def _take_slot(kind: str, now: float, cooldown: float) -> int | None:
     return _suppressed.pop(kind, 0)
 
 
-async def _find_owner(bot) -> "discord.abc.User | None":
+def home_guild(bot) -> "discord.Guild | None":
+    """우리 서버. `GUILD_ID`가 있으면 그 서버, 없으면 봇이 들어가 있는 첫 서버예요.
+    (🤖 방장 자동 출석 `cogs/auto_attend.py`도 같은 기준으로 서버 주인을 찾아요.)"""
     guild = None
     gid = os.getenv("GUILD_ID")
     if gid and gid.isdigit():
         guild = bot.get_guild(int(gid))
     if guild is None and bot.guilds:
         guild = bot.guilds[0]
+    return guild
+
+
+async def _find_owner(bot) -> "discord.abc.User | None":
+    guild = home_guild(bot)
     if guild is None:
         return None
     if guild.owner is not None:
@@ -74,7 +82,8 @@ async def _find_owner(bot) -> "discord.abc.User | None":
         return None
 
 
-async def send(bot, kind: str, text: str, *, cooldown: float = COOLDOWN_SECONDS) -> bool:
+async def send(bot, kind: str, text: str, *, cooldown: float = COOLDOWN_SECONDS,
+               title: str = "🚨 **악귀봇 운영 알림**") -> bool:
     """서버 주인에게 DM. 같은 kind는 cooldown 안에 한 번만. 보냈으면 True."""
     extra = _take_slot(kind, time.time(), cooldown)
     if extra is None:
@@ -87,7 +96,7 @@ async def send(bot, kind: str, text: str, *, cooldown: float = COOLDOWN_SECONDS)
         if owner is None:
             log.warning("🚨 운영 알림: 서버 주인을 못 찾았어요 (%s)", kind)
             return False
-        await owner.send(f"🚨 **악귀봇 운영 알림** · {now_kst()}\n{text}")
+        await owner.send(f"{title} · {now_kst()}\n{text}")
         log.info("🚨 운영 알림 보냄(%s)", kind)
         return True
     except discord.Forbidden:

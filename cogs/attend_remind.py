@@ -27,7 +27,7 @@ import logging
 import discord
 from discord.ext import commands, tasks
 
-from utils import attend_remind, inventory_store, notify_prefs
+from utils import attend_remind, attend_soon, inventory_store, notify_prefs, ops_alert
 
 log = logging.getLogger(__name__)
 
@@ -82,8 +82,35 @@ class AttendRemind(commands.Cog):
             log.info("⏰ 출석 리마인더: 대상 %d명 중 %d명에게 보냈어요", len(rows), sent)
         return sent, len(rows)
 
+    async def _name_of(self, uid: str) -> str | None:
+        for guild in self.bot.guilds:
+            member = guild.get_member(int(uid))
+            if member is not None:
+                return member.display_name
+        try:
+            return (await self.bot.fetch_user(int(uid))).display_name
+        except discord.HTTPException:
+            return None
+
+    async def soon_once(self) -> int:
+        """💯 누적 100일이 다가온 사람을 서버 주인에게 DM으로. 알린 사람 수를 돌려줘요."""
+        items = await attend_soon.due()
+        if not items:
+            return 0
+        names = {r["uid"]: await self._name_of(r["uid"]) for r in items}
+        if not await ops_alert.send(self.bot, "attend_soon", attend_soon.message_for(items, names),
+                                    cooldown=0, title="💯 **출석 100일 알림**"):
+            return 0   # 기록을 안 남겨서 내일 다시 보내요
+        await attend_soon.mark(items)
+        log.info("💯 출석 100일 알림: %d명", len(items))
+        return len(items)
+
     @tasks.loop(time=SEND_AT)
     async def remind_loop(self):
+        try:
+            await self.soon_once()
+        except Exception:  # noqa: BLE001 — 이게 실패해도 아래 리마인더는 나가야 해요
+            log.warning("💯 출석 100일 알림 실패", exc_info=True)
         try:
             await self.run_once()
         except Exception:  # noqa: BLE001
