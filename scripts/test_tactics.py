@@ -344,6 +344,8 @@ async def run():
               and "/*SIM-BEGIN*/" in t and "레이싱" in t, str(r.status))
         r = await c.get("/race/img/car1.webp")
         check("레이싱 그림 200", r.status == 200 and (await r.read())[8:12] == b"WEBP")
+        r = await c.get("/race/snd/bgm.mp3")
+        check("레이싱 소리 200", r.status == 200 and len(await r.read()) > 10000)
         r = await c.get("/race")
         check("레이싱도 검색 노출 막음", r.headers.get("X-Robots-Tag") == "noindex")
         r = await c.post(f"/api/board/e/{tok}/post")

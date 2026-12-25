@@ -120,18 +120,20 @@ for (const len of [sub]) {
 
 if (sec === '5') {
 console.log('\n[5] 함정');
+const weights = [...m[1].match(/const TRAPS = (\[\[.*?\]\]);/)[1].matchAll(/, (\d+)\]/g)].reduce((t, w) => t + Number(w[1]), 0);
+check('함정 비율의 합이 100이에요', weights === 100, String(weights));
 const seen = {};
 for (let seed = 1; seed <= 200; seed++) for (const e of run({ n: 5, seed }).events) seen[e.type] = (seen[e.type] || 0) + 1;
-const want = ['oil', 'puddle', 'tacks', 'cone', 'boost', 'turbo', 'shield', 'ice', 'bolt', 'warn', 'gift', 'block', 'bump', 'lead', 'finish'];
+const want = ['oil', 'puddle', 'tacks', 'cone', 'boost', 'turbo', 'shield', 'ice', 'bolt', 'warn', 'gift', 'block', 'bump', 'wall', 'ghost', 'portal', 'portalback', 'missile', 'hit', 'bomb', 'boom', 'lead', 'finish'];
 check('모든 함정·사건이 나와요', want.every(k => seen[k] > 0), want.filter(k => !seen[k]).join());
 console.log('  한 판(5대·보통)에 평균: ' + want.map(k => `${k} ${((seen[k] || 0) / 200).toFixed(1)}`).join(' · '));
 }
 
 if (sec === '6') {
-console.log('\n[6] 3\ucc28\uc120 \uc790\uc720 \uc774\ub3d9');
-let moves = 0, cars = 0, deep = 0, pairs = 0, out = 0, bumps = 0, dodge = 0, met = 0, still = 0; const N = 150;
+console.log('\n[6] 자연스러운 주행');
+let moves = 0, cars = 0, deep = 0, pairs = 0, out = 0, bumps = 0, slant = 0, frames = 0, inLane = 0, speed = 0, shown = 0, looks = 0; const N = 150, ang = [];
 for (let seed = 1; seed <= N; seed++) {
-  const r = SIM.create({ n: 8, seed: seed * 104729 }), lane = r.cars.map(c => Math.floor(c.y / SIM.LANE)), mv = r.cars.map(() => 0);
+  const r = SIM.create({ n: 8, seed: seed * 104729 }), lane = r.cars.map(c => c.lane);
   let k = 0;
   while (!r.done && r.t < 200) {
     SIM.step(r, SIM.STEP);
@@ -139,20 +141,28 @@ for (let seed = 1; seed <= N; seed++) {
     const on = r.cars.filter(c => c.finish === null);
     for (const c of on) {
       if (c.y < SIM.CAR_W / 2 || c.y > SIM.ROAD - SIM.CAR_W / 2) out++;
-      const d = c.y - (lane[c.i] + 0.5) * SIM.LANE;
-      if (Math.abs(d) > SIM.LANE * 0.7) { lane[c.i] = Math.floor(c.y / SIM.LANE); mv[c.i]++; }
+      if (c.lane !== lane[c.i]) { lane[c.i] = c.lane; moves++; }
+      if (r.t < 2.5) continue;
+      frames++; speed += c.v; if (Math.abs(c.vy) < 12) inLane++;
+      const deg = Math.abs(Math.atan2(c.vy, Math.max(c.v, 60))) * 180 / Math.PI; ang.push(deg); if (deg > 16) slant++;
     }
+    if (r.t > 2.5 && !r.finished) { looks++; const xs = on.map(c => c.x), top = Math.max(...xs); shown += xs.filter(x => top - x < 850).length / on.length; }
     if (r.t > 2) for (let a = 0; a < on.length; a++) for (let b = a + 1; b < on.length; b++) {
       pairs++; if (Math.abs(on[a].x - on[b].x) < SIM.CAR_LEN * 0.6 && Math.abs(on[a].y - on[b].y) < SIM.CAR_W * 0.6) deep++;
     }
   }
-  for (const m of mv) { moves += m; cars++; if (!m) still++; }
-  bumps += r.events.filter(e => e.type === 'bump').length;
+  cars += r.n; bumps += r.events.filter(e => e.type === 'bump').length;
 }
-console.log(`  8\ub300\u00b7\ubcf4\ud1b5: \ucc28 \ud55c \ub300\uac00 \ucc28\uc120\uc744 \ud3c9\uade0 ${(moves / cars).toFixed(1)}\ubc88 \ubc14\uafd4\uc694 \u00b7 \ubd80\ub52a\ud798 \ud55c \ud310\uc5d0 ${(bumps / N).toFixed(1)}\ubc88 \u00b7 \uae4a\uac8c \uacb9\uce5c \uc21c\uac04 ${(deep / pairs * 100).toFixed(2)}%`);
-check('\ucc28\uc120\uc744 \uc790\uc8fc \ubc14\uafd4\uc694(\ud3c9\uade0 4\ubc88\u2191)', moves / cars >= 4, (moves / cars).toFixed(1));
-check('\ub3c4\ub85c \ubc16\uc73c\ub85c \uc548 \ub098\uac00\uc694', out === 0, String(out));
-check('\ucc28\ub07c\ub9ac \uae4a\uac8c \uc548 \uacb9\uccd0\uc694(0.5% \uc544\ub798)', deep / pairs < 0.005, (deep / pairs * 100).toFixed(2) + '%');
+const pc = (a, b) => (a / b * 100).toFixed(2) + '%';
+console.log(`  8대·보통: 1초에 차 길이의 ${(speed / frames / SIM.CAR_LEN).toFixed(1)}배 · 차선 변경 한 대당 ${(moves / cars).toFixed(1)}번 · 똑바로 달리는 시간 ${pc(inLane, frames)} · ` +
+  `기울기 99% ${pct(ang, 0.99).toFixed(1)}도(최대 ${pct(ang, 1).toFixed(1)}) · 부딪힘 ${(bumps / N).toFixed(1)}번 · 깊게 겹침 ${pc(deep, pairs)} · 선두와 한 화면에 ${pc(shown, looks)}`);
+check('빠르게 달려요(차 길이의 6배↑)', speed / frames / SIM.CAR_LEN >= 6);
+check('대부분 똑바로 달려요(65%↑)', inLane / frames >= 0.65, pc(inLane, frames));
+check('비스듬하게 안 가요(99%가 13도 아래)', pct(ang, 0.99) < 13, pct(ang, 0.99).toFixed(1));
+check('그래도 차선은 바꿔요(한 대당 2~9번)', moves / cars >= 2 && moves / cars <= 9, (moves / cars).toFixed(1));
+check('도로 밖으로 안 나가요', out === 0, String(out));
+check('차끼리 깊게 안 겹쳐요(0.5% 아래)', deep / pairs < 0.005, pc(deep, pairs));
+check('다 같이 몰려 달려요(70%↑가 선두와 한 화면)', shown / looks >= 0.7, pc(shown, looks));
 }
 
 process.exit(failed.length ? 1 : 0);

@@ -1,6 +1,6 @@
 """🏁 레이싱 뽑기 그림 만들기 — Higgsfield 원본(4x2 한 장)을 잘라 config/race/img/*.webp 로.
 
-python scripts/build_race_assets.py   (원본: 악귀봇프로젝트/레이싱그림/원본_{cars,items,bg}.png, 저장소 밖)
+python scripts/build_race_assets.py   (원본: 악귀봇프로젝트/레이싱그림/원본_{cars,items,items2,bg}.png, 저장소 밖)
 """
 import os
 import sys
@@ -12,6 +12,7 @@ BOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(os.path.dirname(BOT), "레이싱그림")
 OUT = os.path.join(BOT, "config", "race", "img")
 ITEMS = ["oil", "puddle", "tacks", "cone", "boost", "box", "drone", "ice"]
+ITEMS2 = ["ghost", "missile", "wall", "boom", "portal", "bomb", "bat", "trophy"]
 
 
 def cells(name):
@@ -34,4 +35,6 @@ for i, c in enumerate(cells("cars"), 1):
     save(c, f"car{i}", 300)
 for key, c in zip(ITEMS, cells("items")):
     save(c, key, 220)
+for key, c in zip(ITEMS2, cells("items2")):
+    save(c, key, max(60, round(c.width * 230 / max(c.size))))
 save(Image.open(os.path.join(SRC, "원본_bg.png")).convert("RGB"), "bg", 1600)

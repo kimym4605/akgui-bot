@@ -281,6 +281,7 @@ def build_web_app(page_html: str, session_getter, poster=None, inviter=None, nam
     r.add_get("/healthz", health)
     r.add_get("/race", race)
     r.add_static("/race/img", os.path.join(os.path.dirname(RACE_PATH), "img"))
+    r.add_static("/race/snd", os.path.join(os.path.dirname(RACE_PATH), "snd"))
     return app
 
 
