@@ -1,0 +1,1108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>악귀 레이싱 뽑기</title>
+<style>
+:root { --bg:#0b0d17; --panel:#151a2b; --line:#2a3150; --text:#eef1ff; --dim:#8f98c0; --accent:#3ddc97; --hot:#ff4d6d; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--text); overflow:hidden;
+  font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif; }
+button { font:inherit; cursor:pointer; border-radius:10px; border:1px solid var(--line); background:#1c2340; color:var(--text); padding:9px 14px; }
+button:hover:not(:disabled) { background:#263060; }
+button:disabled { opacity:.4; cursor:default; }
+input[type=text], textarea, select { width:100%; background:#0e1222; border:1px solid var(--line); color:var(--text);
+  border-radius:10px; padding:9px 12px; font:inherit; outline:none; }
+input[type=text]:focus, textarea:focus, select:focus { border-color:var(--accent); }
+
+/* ── 준비 화면 ── */
+#setup { position:absolute; inset:0; display:flex; align-items:flex-start; justify-content:center; padding:28px 20px; overflow:auto;
+  background:radial-gradient(1100px 560px at 50% -8%, #1d2560 0%, transparent 62%), var(--bg); }
+.card { width:min(960px,100%); margin:auto; background:rgba(21,26,43,.94); border:1px solid var(--line); border-radius:22px;
+  padding:28px 30px; box-shadow:0 30px 80px rgba(0,0,0,.5); }
+h1 { margin:0 0 4px; font-size:34px; letter-spacing:-.5px; }
+h1 em { font-style:normal; color:var(--accent); }
+.sub { color:var(--dim); margin:0 0 22px; }
+.cols { display:grid; grid-template-columns:1.1fr 1fr; gap:28px; }
+@media (max-width:760px) { .cols { grid-template-columns:1fr; } }
+h3 { margin:0 0 10px; font-size:14px; color:var(--dim); font-weight:700; display:flex; justify-content:space-between; }
+.row { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+.thumb { flex:none; width:74px; height:42px; object-fit:contain; }
+.pd img { width:104px; height:58px; object-fit:contain; }
+.pd.p1 img { width:128px; height:70px; }
+.chip { flex:none; width:36px; height:36px; border-radius:10px; background:var(--c); color:#0b0d17; font-weight:900;
+  display:grid; place-items:center; box-shadow:0 0 14px var(--c); }
+.rk { flex:none; width:44px; font-weight:800; color:var(--dim); text-align:right; }
+button.x { padding:7px 11px; color:var(--dim); }
+.tools { display:flex; gap:8px; margin:4px 0 0; flex-wrap:wrap; }
+#bulkBox { margin-top:10px; }
+#bulkBox textarea { height:74px; resize:vertical; }
+.opt { margin-bottom:16px; }
+.opt label.ck { display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:700; }
+.opt input[type=checkbox] { width:18px; height:18px; accent-color:var(--accent); }
+.seg { display:flex; gap:6px; }
+.seg button { flex:1; }
+.seg button.on { background:var(--accent); color:#06150e; border-color:transparent; font-weight:800; }
+.hint { font-size:13px; color:var(--dim); margin:6px 0 0; line-height:1.5; }
+button.go { width:100%; margin-top:20px; padding:17px; font-size:21px; font-weight:900; border:none; color:#06150e;
+  background:linear-gradient(90deg,#3ddc97,#4cc9f0); box-shadow:0 10px 30px rgba(61,220,151,.35); }
+button.go:hover { filter:brightness(1.08); background:linear-gradient(90deg,#3ddc97,#4cc9f0); }
+.legend { display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:18px; padding-top:16px; border-top:1px solid var(--line); font-size:13px; color:var(--dim); }
+
+/* ── 경기 화면 ── */
+#race { position:absolute; inset:0; display:flex; flex-direction:column; }
+#top { flex:none; display:flex; align-items:center; gap:14px; padding:9px 14px; background:#0e1120; border-bottom:1px solid var(--line); }
+#top .title { font-weight:900; white-space:nowrap; }
+#top button { padding:6px 11px; }
+#prog { position:relative; flex:1; height:28px; min-width:120px; }
+#prog .bar { position:absolute; left:8px; right:30px; top:12px; height:4px; border-radius:2px; background:#2a3150; }
+#prog .flag { position:absolute; right:2px; top:1px; font-size:18px; }
+#prog .dots { position:absolute; left:8px; right:30px; top:0; bottom:0; }
+#prog .dot { position:absolute; top:5px; width:18px; height:18px; margin-left:-9px; border-radius:50%; background:var(--c);
+  border:2px solid #0b0d17; box-shadow:0 0 8px var(--c); font-size:10px; font-weight:900; color:#0b0d17; display:grid; place-items:center; }
+#stage { flex:1; min-height:0; display:flex; }
+#view { position:relative; flex:1; min-width:0; }
+#cv { position:absolute; inset:0; width:100%; height:100%; display:block; }
+#side { flex:none; width:232px; display:flex; flex-direction:column; background:#0e1120; border-left:1px solid var(--line); padding:12px; gap:12px; }
+@media (max-width:720px) { #side { width:150px; padding:8px; } }
+#side h4 { margin:0 0 8px; font-size:12px; color:var(--dim); letter-spacing:.5px; }
+#rank .list { position:relative; }
+#rank .r { position:absolute; left:0; right:0; height:34px; display:flex; align-items:center; gap:8px; padding:0 8px; border-radius:9px;
+  background:#151a2b; transition:transform .3s cubic-bezier(.2,.8,.2,1); font-weight:800; font-size:15px; }
+#rank .pos { width:20px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+#rank .sw { flex:none; width:13px; height:13px; border-radius:4px; background:var(--c); box-shadow:0 0 8px var(--c); }
+#rank .nm { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#rank .st { font-size:13px; }
+#rank .r.fin { background:#17302a; }
+#rank .r.fin .pos { color:var(--accent); }
+#logBox { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; }
+#log { display:flex; flex-direction:column-reverse; gap:5px; overflow:hidden; }
+#log div { border-left:3px solid var(--c,#fff); background:#151a2b; padding:5px 9px; border-radius:7px; font-size:13px; font-weight:600;
+  animation:logIn .25s ease-out; line-height:1.35; }
+@keyframes logIn { from { opacity:0; transform:translateX(12px); } }
+#banner { position:absolute; left:50%; top:12%; transform:translateX(-50%); font-size:clamp(26px,4.6vw,52px); font-weight:900; white-space:nowrap;
+  text-shadow:0 4px 0 rgba(0,0,0,.55), 0 0 34px var(--c,#fff); pointer-events:none; opacity:0; }
+#banner.show { animation:bannerPop 2.4s ease-out forwards; }
+@keyframes bannerPop { 0% { opacity:0; transform:translateX(-50%) scale(.5); } 12% { opacity:1; transform:translateX(-50%) scale(1.12); }
+  20% { transform:translateX(-50%) scale(1); } 80% { opacity:1; } 100% { opacity:0; transform:translateX(-50%) scale(1); } }
+/* 차는 화면 66% 지점에 서 있어요 — 신호등은 왼쪽에 둬서 차를 안 가려요 */
+#count { position:absolute; inset:0 45% 0 0; display:grid; place-items:center; pointer-events:none; }
+#count .in { text-align:center; }
+#count .lights { display:inline-flex; gap:18px; padding:18px 26px; background:rgba(11,13,23,.88); border-radius:24px; border:1px solid var(--line); }
+#count .lt { width:62px; height:62px; border-radius:50%; background:#2a1420; box-shadow:inset 0 0 0 4px #151a2b; }
+#count .lt.on { background:#ff4d6d; box-shadow:0 0 36px #ff4d6d; }
+#count .lt.go { background:#3ddc97; box-shadow:0 0 46px #3ddc97; }
+#count .txt { margin-top:12px; font-size:56px; font-weight:900; text-shadow:0 4px 0 rgba(0,0,0,.5); }
+
+/* ── 결과 ── */
+#result { position:absolute; inset:0; display:grid; place-items:safe center center; background:rgba(6,8,16,.72); padding:16px; overflow:auto; animation:fadeIn .4s; }
+@keyframes fadeIn { from { opacity:0; } }
+#result .box { width:min(680px,100%); background:rgba(21,26,43,.97); border:1px solid var(--line); border-radius:22px; padding:22px 24px;
+  box-shadow:0 30px 80px rgba(0,0,0,.6); }
+#result h2 { margin:0 0 14px; text-align:center; font-size:26px; }
+#podium { display:flex; justify-content:center; align-items:flex-end; gap:10px; margin-bottom:16px; }
+.pd { width:150px; text-align:center; }
+.pd .medal { font-size:34px; }
+.pd .pn { font-weight:900; font-size:18px; margin:2px 0 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-shadow:0 0 16px var(--c); }
+.pd .pb { border-radius:12px 12px 0 0; background:linear-gradient(180deg,var(--c),transparent 160%); color:#0b0d17; font-weight:900; padding-top:8px; }
+.pd.p1 .pb { height:92px; font-size:22px; } .pd.p2 .pb { height:66px; } .pd.p3 .pb { height:48px; }
+.pd.p1 .pn { font-size:22px; }
+#table.two { display:grid; grid-template-columns:1fr 1fr; gap:0 8px; grid-auto-flow:column; }
+#table .tr { min-width:0; display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:#10152a; margin-bottom:5px; font-weight:700; }
+#table .tr .rk { width:38px; color:var(--text); }
+#table .tr .sw { flex:none; width:14px; height:14px; border-radius:4px; background:var(--c); box-shadow:0 0 8px var(--c); }
+#table .tr .nm { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#table .tr .tm { color:var(--dim); font-variant-numeric:tabular-nums; font-size:14px; }
+#table .tr .rs { background:var(--accent); color:#06150e; border-radius:8px; padding:3px 10px; font-weight:900; max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#result .btns { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; }
+#result .btns button { flex:1; white-space:nowrap; }
+#result .btns .main { background:var(--accent); color:#06150e; border-color:transparent; font-weight:900; }
+#seed { text-align:center; color:var(--dim); font-size:12px; margin-top:10px; }
+#err { position:fixed; left:8px; bottom:8px; z-index:99; background:#7a1024; color:#fff; padding:8px 12px; border-radius:8px; font-size:13px; max-width:90vw; }
+</style>
+</head>
+<body>
+
+<section id="setup">
+  <div class="card">
+    <h1>🏁 악귀 <em>레이싱</em> 뽑기</h1>
+    <p class="sub">사다리 타기 대신! 3차선 도로를 자유롭게 오가며 추월! 함정을 뚫고 들어온 순서가 곧 순위예요.</p>
+    <div class="cols">
+      <div>
+        <h3><span>참가자</span><span id="cnt"></span></h3>
+        <div id="names"></div>
+        <div class="tools">
+          <button id="add">＋ 참가자 추가</button>
+          <button id="bulkBtn">📋 이름 한꺼번에 넣기</button>
+        </div>
+        <div id="bulkBox" hidden>
+          <textarea id="bulk" placeholder="이름을 쉼표나 줄바꿈으로 나눠서 붙여 넣으세요 (최대 8명)"></textarea>
+          <div class="tools"><button id="bulkOk">이 이름들로 채우기</button></div>
+        </div>
+      </div>
+      <div>
+        <div class="opt">
+          <h3><span>경기 길이</span></h3>
+          <div class="seg" id="len">
+            <button data-v="short">짧게</button><button data-v="normal">보통</button><button data-v="long">길게</button>
+          </div>
+        </div>
+        <div class="opt">
+          <label class="ck"><input type="checkbox" id="useRes"> 순위별 결과 적기 (상품·벌칙)</label>
+          <div id="results" style="margin-top:10px"></div>
+          <p class="hint" id="resHint">켜면 1등부터 순위마다 걸린 것을 적을 수 있어요. 결과 화면에 같이 나와요.</p>
+        </div>
+        <div class="opt">
+          <label class="ck"><input type="checkbox" id="snd"> 효과음</label>
+        </div>
+      </div>
+    </div>
+    <button class="go" id="go">🏁 출발 준비!</button>
+    <div class="legend">
+      <span>🛢️ 기름 — 빙글빙글</span><span>💦 웅덩이 — 느려짐</span><span>📌 압정 — 펑크</span><span>🚧 콘 — 쾅</span>
+      <span>🚀 발판 — 부스터</span><span>🎁 상자 — 터보·방패·얼음 중 하나</span><span>⚡ 번개 — 선두를 노려요</span><span>🚁 드론 — 꼴찌를 밀어 줘요</span>
+    </div>
+  </div>
+</section>
+
+<section id="race" hidden>
+  <div id="top">
+    <span class="title">🏁 악귀 레이싱 뽑기</span>
+    <div id="prog"><div class="bar"></div><div class="dots"></div><span class="flag">🏁</span></div>
+    <button id="sndBtn" title="효과음">🔊</button>
+    <button id="fsBtn" title="전체 화면">⛶</button>
+    <button id="quit" title="그만두고 참가자 화면으로">✕</button>
+  </div>
+  <div id="stage">
+    <div id="view">
+      <canvas id="cv"></canvas>
+      <div id="banner"></div>
+      <div id="count" hidden><div class="in">
+        <div class="lights"><div class="lt"></div><div class="lt"></div><div class="lt"></div></div>
+        <div class="txt">준비</div>
+      </div></div>
+      <div id="result" hidden>
+        <div class="box">
+          <h2>🏁 결과 발표</h2>
+          <div id="podium"></div>
+          <div id="table"></div>
+          <div class="btns">
+            <button class="main" id="again">🔁 같은 멤버로 한 번 더</button>
+            <button id="edit">✏️ 참가자 바꾸기</button>
+            <button id="copy">📋 결과 복사</button>
+          </div>
+          <div id="seed"></div>
+        </div>
+      </div>
+    </div>
+    <aside id="side">
+      <div id="rank"><h4>실시간 순위</h4><div class="list"></div></div>
+      <div id="logBox"><h4>중계</h4><div id="log"></div></div>
+    </aside>
+  </div>
+</section>
+<div id="err" hidden></div>
+
+<script>
+/*SIM-BEGIN*/
+// 🎲 경기 계산 — 화면과 상관없이 돌아가요(scripts/test_race_sim.js가 이 부분만 꺼내서 검사해요).
+// 3차선 도로를 모두가 같이 써요. 차는 앞을 보고 함정을 피하고, 발판·상자를 노리고, 느린 차를 추월해요.
+// 🚨 모든 차에 **같은 규칙**만 써요. 출발 자리는 경기마다 무작위예요(차 번호로 정하면 불공정해져요).
+const SIM = (() => {
+  const BASE = 260;          // 평소 속도 (px/초)
+  const CAR_LEN = 88, CAR_W = 42;
+  const LANES = 3, LANE = 120, ROAD = LANES * LANE;
+  const STEP = 1 / 120;      // 고정 간격 — 화면 주사율과 상관없이 같은 번호면 같은 경기
+  const ACC = 300, DEC = 560;
+  const STEER = 190;         // 옆으로 움직이는 최고 속도
+  const SECONDS = { short: 15, normal: 26, long: 40 };   // 함정이 없을 때 걸리는 시간
+  const TRAPS = [['oil', 19], ['puddle', 17], ['tacks', 13], ['cone', 16], ['boost', 21], ['box', 14]];
+  const BAD = { oil: 1, puddle: 1, tacks: 1, cone: 1, ice: 1, bolt: 1 };
+  const TIMERS = ['spinT', 'wetT', 'flatT', 'bumpT', 'boostT', 'turbo', 'iceT', 'stunT', 'hitCd'];
+  const HIT_R = 46;          // 차 가운데와 함정 가운데가 이만큼 안이면 밟아요
+  const NOTICE = 0.60;       // 앞의 함정을 알아챌 확률 — 1이면 다 피해서 재미없어요
+
+  function rngFrom(seed) {   // mulberry32
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const laneC = k => (k + 0.5) * LANE;
+
+  function pickTrap(rng) {
+    let p = rng() * 100;
+    for (const [kind, w] of TRAPS) { if ((p -= w) < 0) return kind; }
+    return 'boost';
+  }
+
+  function create({ n, len = 'normal', seed = 1 }) {
+    const rng = rngFrom(seed);
+    const L = Math.round(BASE * (SECONDS[len] || SECONDS.normal));
+    const slots = Array.from({ length: n }, (_, i) => i);
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [slots[i], slots[j]] = [slots[j], slots[i]]; }
+    const cars = [], traps = [];
+    for (let i = 0; i < n; i++) {
+      const y = (slots[i] + 0.5) * ROAD / n;
+      cars.push({ i, x: 0, y, v: 0, vy: 0, ty: y, think: 0.3 + rng() * 0.5, off: (rng() * 2 - 1) * 16,
+        noise: 0, mods: [], ti: 0, saw: {}, delay: rng() * 0.25, tie: rng(),
+        spinT: 0, spinDur: 1, wetT: 0, flatT: 0, bumpT: 0, boostT: 0, turbo: 0, iceT: 0, stunT: 0, hitCd: 0,
+        shield: false, finish: null, rank: 0 });
+    }
+    for (let k = 0; k < LANES; k++) {
+      let x = 560 + rng() * 380;
+      while (x < L - 380) {
+        traps.push({ x, y: laneC(k) + (rng() * 2 - 1) * 14, kind: pickTrap(rng), gone: null, sub: null });
+        x += 270 + rng() * 470;
+      }
+    }
+    traps.sort((a, b) => a.x - b.x);
+    return { n, L, len, seed, rng, t: 0, cars, traps, events: [], finished: 0, done: false,
+      bolt: null, nextBolt: 5 + rng() * 4, drone: null, nextDrone: 7 + rng() * 5, leaderI: -1, leadChanges: 0 };
+  }
+
+  const emit = (r, c, type) => r.events.push({ t: r.t, car: c.i, type });
+
+  function apply(r, c, kind, trap) {
+    if (BAD[kind] && c.shield) { c.shield = false; emit(r, c, 'block'); return; }
+    switch (kind) {
+      case 'oil': c.mods.push({ f: 0.30, t: 1.3 }); c.spinT = c.spinDur = 1.3; c.v *= 0.6; c.vy = (r.rng() * 2 - 1) * 110; break;
+      case 'puddle': c.mods.push({ f: 0.55, t: 1.7 }); c.wetT = 1.7; c.v *= 0.8; break;
+      case 'tacks': c.mods.push({ f: 0.15, t: 0.9 }, { f: 0.65, t: 2.2 }); c.flatT = 2.2; c.v *= 0.5; break;
+      case 'cone': c.mods.push({ f: 0.55, t: 0.9 }); c.bumpT = 0.5; c.v *= 0.15; break;
+      case 'boost': c.mods.push({ f: 1.70, t: 1.2 }); c.boostT = 1.2; break;
+      case 'box': {
+        const p = r.rng();
+        const sub = p < 0.40 ? 'turbo' : p < 0.65 ? 'shield' : 'ice';
+        if (trap) trap.sub = sub;
+        return apply(r, c, sub);
+      }
+      case 'turbo': c.mods.push({ f: 2.0, t: 1.6 }); c.boostT = c.turbo = 1.6; break;
+      case 'shield': c.shield = true; break;
+      case 'ice': c.mods.push({ f: 0.04, t: 1.2 }); c.iceT = 1.2; c.v = 0; break;
+      case 'bolt': c.mods.push({ f: 0.06, t: 1.0 }); c.stunT = 1.0; c.v *= 0.2; break;
+      case 'gift': c.mods.push({ f: 1.6, t: 1.6 }); c.boostT = 1.6; break;
+    }
+    emit(r, c, kind);
+  }
+
+  const stuck = c => c.spinT > 0 || c.iceT > 0 || c.stunT > 0;
+
+  // 어느 차선으로 갈지 — 차선 셋에 점수를 매겨 제일 나은 곳으로
+  function decide(r, c) {
+    const rng = r.rng, look = 150 + c.v * 1.05;
+    let best = -1e9, pick = c.ty;
+    if (rng() < 0.3) c.off = (rng() * 2 - 1) * 16;
+    for (let k = 0; k < LANES; k++) {
+      const cy = laneC(k) + c.off;
+      let s = rng() * 0.55 - Math.abs(cy - c.y) * 0.0035;
+      for (let j = c.ti; j < r.traps.length; j++) {
+        const tr = r.traps[j];
+        if (tr.x > c.x + look) break;
+        if (tr.gone !== null || Math.abs(tr.y - cy) > HIT_R + 4) continue;
+        if (c.saw[j] === undefined) c.saw[j] = rng() < NOTICE;
+        if (!c.saw[j]) continue;
+        s += tr.kind === 'boost' ? 0.9 : tr.kind === 'box' ? 0.6 : c.shield ? -0.2 : -1.5;
+      }
+      for (const o of r.cars) {
+        if (o === c || o.finish !== null || Math.abs(o.y - cy) > CAR_W + 6) continue;
+        const dx = o.x - c.x;
+        if (dx > 0 && dx < 260 && o.v < c.v + 25) s -= (stuck(o) ? 1.6 : 0.9) * (1.15 - dx / 260);
+        else if (Math.abs(dx) <= CAR_LEN) s -= 0.7;
+      }
+      if (s > best) { best = s; pick = cy; }
+    }
+    c.ty = clamp(pick, CAR_W / 2 + 4, ROAD - CAR_W / 2 - 4);
+  }
+
+  // 차끼리 닿으면: 옆이면 서로 밀고, 뒤에서 박으면 뒤차가 앞차 속도로 줄어요
+  function contacts(r) {
+    const cs = r.cars, n = cs.length, px = new Array(n).fill(0), py = new Array(n).fill(0);
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
+      const A = cs[a], B = cs[b];
+      if (A.finish !== null || B.finish !== null) continue;
+      const dx = B.x - A.x, dy = B.y - A.y, ox = CAR_LEN - Math.abs(dx), oy = CAR_W - Math.abs(dy);
+      if (ox <= 0 || oy <= 0) continue;
+      const hard = Math.abs(A.vy - B.vy) > 90 || Math.abs(A.v - B.v) > 110;
+      if (hard && A.hitCd <= 0 && B.hitCd <= 0 && r.t > 1.5) {
+        A.hitCd = B.hitCd = 1.6; A.v *= 0.93; B.v *= 0.93; emit(r, dx > 0 ? A : B, 'bump');
+      }
+      if (oy < ox * 0.8 || Math.abs(dx) < CAR_LEN * 0.4) {
+        const s = dy > 0 || (dy === 0 && A.tie > B.tie) ? 1 : -1;
+        py[a] -= s * oy * 0.12; py[b] += s * oy * 0.12;
+      } else {
+        const back = dx > 0 ? a : b, front = dx > 0 ? b : a;
+        px[back] -= ox * 0.10; px[front] += ox * 0.02;
+        cs[back].v = Math.min(cs[back].v, cs[front].v + 12);
+        const s = cs[back].y >= cs[front].y ? 1 : -1;   // 비켜 가려고 살짝 옆으로
+        py[back] += s * 0.35;
+      }
+    }
+    for (let i = 0; i < n; i++) if (cs[i].finish === null) {
+      if (r.t > 0.5) cs[i].x = Math.max(0, cs[i].x + px[i]);
+      cs[i].y = clamp(cs[i].y + py[i], CAR_W / 2 + 2, ROAD - CAR_W / 2 - 2);
+    }
+  }
+
+  function step(r, dt) {
+    if (r.done) { for (const c of r.cars) park(r, c, dt); return; }
+    r.t += dt;
+    const rng = r.rng;
+    let lead = null, last = null;
+    for (const c of r.cars) {
+      if (c.finish !== null) continue;
+      if (!lead || c.x > lead.x) lead = c;
+      if (!last || c.x < last.x) last = c;
+    }
+    const leadX = lead ? lead.x : r.L;
+    const running = r.n - r.finished;
+
+    // ⚡ 번개: 지금 선두를 노려요. 0.9초 전에 경고가 떠요.
+    if (r.bolt) {
+      r.bolt.t -= dt;
+      if (r.bolt.t <= 0) {
+        const c = r.cars[r.bolt.car];
+        if (c.finish === null) apply(r, c, 'bolt');
+        r.bolt = null; r.nextBolt = r.t + 6 + rng() * 5;
+      }
+    } else if (lead && r.t >= r.nextBolt) {
+      if (running >= 2 && lead.x > 300 && lead.x < r.L - 320) { r.bolt = { car: lead.i, t: 0.9 }; emit(r, lead, 'warn'); }
+      else r.nextBolt = r.t + 1.5;
+    }
+    // 🚁 드론: 많이 처진 꼴찌에게 부스터를 떨어뜨려요.
+    if (r.drone) {
+      r.drone.t -= dt;
+      if (r.drone.t <= 0) {
+        const c = r.cars[r.drone.car];
+        if (c.finish === null) apply(r, c, 'gift');
+        r.drone = null; r.nextDrone = r.t + 8 + rng() * 5;
+      }
+    } else if (last && r.t >= r.nextDrone) {
+      if (running >= 2 && last !== lead && leadX - last.x > 260 && last.x < r.L - 500) { r.drone = { car: last.i, t: 0.9 }; emit(r, last, 'dronewarn'); }
+      else r.nextDrone = r.t + 1.5;
+    }
+
+    let newly = null;
+    for (const c of r.cars) {
+      for (const k of TIMERS) if (c[k] > 0) c[k] = Math.max(0, c[k] - dt);
+      let f = 1;
+      for (let m = c.mods.length - 1; m >= 0; m--) {
+        const mod = c.mods[m];
+        mod.t -= dt;
+        if (mod.t <= 0) c.mods.splice(m, 1); else f *= mod.f;
+      }
+      if (c.finish !== null) { park(r, c, dt); continue; }
+      // 차마다 컨디션이 조금씩 출렁여요 (평균으로 돌아오는 잡음)
+      c.noise = clamp(c.noise - c.noise * 0.9 * dt + (rng() * 2 - 1) * 0.17 * Math.sqrt(dt), -0.16, 0.16);
+      const rubber = 1 + Math.min(0.10, (leadX - c.x) / 5000);   // 뒤처질수록 살짝 빨라져요
+      const target = r.t < c.delay ? 0 : BASE * (1 + c.noise) * Math.min(f, 2.3) * rubber;
+      if (c.v < target) c.v = Math.min(target, c.v + ACC * dt); else c.v = Math.max(target, c.v - DEC * dt);
+
+      // 핸들
+      c.think -= dt;
+      if (c.think <= 0 && !stuck(c)) { decide(r, c); c.think = 0.2 + rng() * 0.28; }
+      if (stuck(c)) c.vy *= 1 - 1.6 * dt;
+      else {
+        const want = clamp((c.ty - c.y) * 4.5, -STEER, STEER) * Math.min(1, c.v / 150);
+        c.vy += (want - c.vy) * Math.min(1, dt * 9);
+      }
+      c.y = clamp(c.y + c.vy * dt, CAR_W / 2 + 2, ROAD - CAR_W / 2 - 2);
+      c.x += c.v * dt;
+
+      // 앞머리가 함정 위를 지날 때, 옆으로 충분히 비켜 있으면 안 밟아요
+      while (c.ti < r.traps.length && c.x - 14 >= r.traps[c.ti].x) {
+        const tr = r.traps[c.ti++];
+        if (tr.gone !== null || Math.abs(tr.y - c.y) > HIT_R) continue;
+        if (tr.kind === 'cone' || tr.kind === 'box') tr.gone = r.t;   // 콘은 날아가고 상자는 먹혀요
+        apply(r, c, tr.kind, tr);
+      }
+      if (c.x >= r.L) { c.finish = r.t - (c.x - r.L) / Math.max(c.v, 1); (newly || (newly = [])).push(c); }
+    }
+    contacts(r);
+    if (newly) {
+      newly.sort((a, b) => (a.finish - b.finish) || (a.tie - b.tie));
+      for (const c of newly) { c.rank = ++r.finished; emit(r, c, 'finish'); }
+      if (r.finished === r.n) r.done = true;
+    }
+    // 선두 바뀜
+    if (r.t > 1.2 && !r.finished) {
+      let li = -1, mx = -1;
+      for (const c of r.cars) if (c.x > mx) { mx = c.x; li = c.i; }
+      if (li !== r.leaderI) {
+        if (r.leaderI >= 0) { r.leadChanges++; emit(r, r.cars[li], 'lead'); }
+        r.leaderI = li;
+      }
+    }
+  }
+
+  // 결승선을 지나면 순위대로 줄 맞춰 서요 (겹치지 않게)
+  function park(r, c, dt) {
+    if (!c.rank) { c.x += c.v * dt; return; }
+    const px = r.L + 470 - Math.floor((c.rank - 1) / LANES) * 125, py = laneC([1, 0, 2][(c.rank - 1) % LANES]);
+    c.v = clamp((px - c.x) * 2.2, 0, Math.max(c.v, 200));
+    c.x += c.v * dt;
+    c.vy = clamp((py - c.y) * 3, -STEER, STEER) * Math.min(1, c.v / 60 + 0.15);
+    c.y += c.vy * dt;
+  }
+
+  return { BASE, CAR_LEN, CAR_W, LANES, LANE, ROAD, STEP, SECONDS, create, step };
+})();
+/*SIM-END*/
+</script>
+
+<script>
+(() => {
+'use strict';
+window.addEventListener('error', e => { const d = document.getElementById('err'); d.hidden = false; d.textContent = '오류: ' + e.message + ' (줄 ' + e.lineno + ')'; });
+
+const $ = (s, root = document) => root.querySelector(s);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rnd = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
+
+const COLORS = ['#ff4d6d', '#ffc233', '#3ddc97', '#4cc9f0', '#b388ff', '#ff8fd0', '#f2f4ff', '#ff8a3d'];
+const MAXN = 8, MINN = 2, KEY = 'akgui-race-v1';
+const { BASE, CAR_LEN, STEP } = SIM;
+const EDGE = 26, TRACK_H = SIM.ROAD + EDGE * 2;
+const carY = c => EDGE + c.y;
+// 그림 (scripts/build_race_assets.py가 만들어요). 파일을 바로 열어도, 봇 웹 주소로 열어도 돼요.
+const IMG_DIR = location.protocol === 'file:' ? 'img/' : '/race/img/';
+const pic = name => { const im = new Image(); im.src = IMG_DIR + name + '.webp'; return im; };
+const ready = im => im && im.complete && im.naturalWidth > 0;
+const IMG = { bg: pic('bg'), cars: COLORS.map((_, i) => pic('car' + (i + 1))) };
+for (const k of ['oil', 'puddle', 'tacks', 'cone', 'boost', 'box', 'drone', 'ice']) IMG[k] = pic(k);
+
+// 확인용 주소: ?auto=6&seed=7&ff=12&pause=1 (6대로 바로 시작해 12초 지점에서 멈춤) · &end=1 (끝까지 돌려 결과)
+// 이 주소로 열면 기억해 둔 참가자 이름을 덮어쓰지 않아요.
+const Q = new URLSearchParams(location.search);
+
+// ── 설정 (브라우저에 기억) ───────────────────────────────────────
+const cfg = { names: ['', '', ''], results: [], useResults: false, len: 'normal', sound: true };
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+  if (Array.isArray(saved.names) && saved.names.length >= MINN && saved.names.length <= MAXN) cfg.names = saved.names.map(String);
+  if (Array.isArray(saved.results)) cfg.results = saved.results.map(String);
+  if (typeof saved.useResults === 'boolean') cfg.useResults = saved.useResults;
+  if (SIM.SECONDS[saved.len]) cfg.len = saved.len;
+  if (typeof saved.sound === 'boolean') cfg.sound = saved.sound;
+} catch (e) { /* 저장된 게 깨졌으면 기본값 */ }
+const save = () => { if (Q.has('auto')) return; try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) { /* 저장 못 해도 진행 */ } };
+
+function renderSetup() {
+  const box = $('#names'); box.innerHTML = '';
+  cfg.names.forEach((nm, i) => {
+    const row = el('div', 'row', `<span class="chip" style="--c:${COLORS[i]}">${i + 1}</span><img class="thumb" src="${IMG.cars[i].src}" alt="">` +
+      `<input type="text" maxlength="12" placeholder="${i + 1}번" value="${esc(nm)}"><button class="x" title="빼기">✕</button>`);
+    $('input', row).addEventListener('input', e => { cfg.names[i] = e.target.value; save(); });
+    const x = $('button', row);
+    x.disabled = cfg.names.length <= MINN;
+    x.addEventListener('click', () => { cfg.names.splice(i, 1); save(); renderSetup(); });
+    box.appendChild(row);
+  });
+  $('#add').disabled = cfg.names.length >= MAXN;
+  $('#cnt').textContent = `${cfg.names.length}명 (2~8명)`;
+  const rb = $('#results'); rb.innerHTML = ''; rb.hidden = !cfg.useResults; $('#resHint').hidden = cfg.useResults;
+  if (cfg.useResults) cfg.names.forEach((_, i) => {
+    const ph = i === 0 ? '예: 쿠폰' : i === cfg.names.length - 1 ? '예: 벌칙' : '';
+    const row = el('div', 'row', `<span class="rk">${i + 1}등</span><input type="text" maxlength="16" placeholder="${ph}" value="${esc(cfg.results[i] || '')}">`);
+    $('input', row).addEventListener('input', e => { cfg.results[i] = e.target.value; save(); });
+    rb.appendChild(row);
+  });
+  $('#useRes').checked = cfg.useResults;
+  $('#snd').checked = cfg.sound;
+  $('#sndBtn').textContent = cfg.sound ? '🔊' : '🔇';
+  for (const b of $('#len').children) b.classList.toggle('on', b.dataset.v === cfg.len);
+}
+$('#add').addEventListener('click', () => { if (cfg.names.length < MAXN) { cfg.names.push(''); save(); renderSetup(); } });
+$('#bulkBtn').addEventListener('click', () => { const b = $('#bulkBox'); b.hidden = !b.hidden; if (!b.hidden) $('#bulk').focus(); });
+$('#bulkOk').addEventListener('click', () => {
+  const list = $('#bulk').value.split(/[\n,]+/).map(s => s.trim().slice(0, 12)).filter(Boolean).slice(0, MAXN);
+  if (list.length < MINN) return;
+  cfg.names = list; save(); $('#bulkBox').hidden = true; $('#bulk').value = ''; renderSetup();
+});
+$('#len').addEventListener('click', e => { const v = e.target.dataset && e.target.dataset.v; if (v) { cfg.len = v; save(); renderSetup(); } });
+$('#useRes').addEventListener('change', e => { cfg.useResults = e.target.checked; save(); renderSetup(); });
+function setSound(on) { cfg.sound = on; save(); $('#snd').checked = on; $('#sndBtn').textContent = on ? '🔊' : '🔇'; }
+$('#snd').addEventListener('change', e => setSound(e.target.checked));
+$('#sndBtn').addEventListener('click', () => setSound(!cfg.sound));
+$('#fsBtn').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {});
+});
+
+// ── 효과음 (파일 없이 그때그때 만들어요) ─────────────────────────
+const sfx = (() => {
+  let ac = null, master = null;
+  function A() {
+    if (!cfg.sound) return null;
+    if (!ac) {
+      try { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = 0.5; master.connect(ac.destination); }
+      catch (e) { return null; }
+    }
+    if (ac.state === 'suspended') ac.resume();
+    return ac;
+  }
+  function tone(f0, f1, dur, type = 'sine', vol = 0.2, delay = 0) {
+    const a = A(); if (!a) return;
+    const t = a.currentTime + delay, o = a.createOscillator(), g = a.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.03);
+  }
+  function noise(dur, f0, f1, vol = 0.25, type = 'bandpass', delay = 0) {
+    const a = A(); if (!a) return;
+    const t = a.currentTime + delay, len = Math.ceil(a.sampleRate * dur), buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = a.createBufferSource(), fl = a.createBiquadFilter(), g = a.createGain();
+    src.buffer = buf; fl.type = type; fl.frequency.setValueAtTime(f0, t); fl.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(fl); fl.connect(g); g.connect(master); src.start(t);
+  }
+  return {
+    beep: () => tone(440, 440, 0.16, 'square', 0.12),
+    go: () => { tone(880, 880, 0.5, 'square', 0.14); noise(0.5, 400, 3000, 0.12, 'highpass'); },
+    oil: () => tone(900, 180, 0.55, 'sine', 0.18),
+    puddle: () => noise(0.35, 1800, 300, 0.22, 'lowpass'),
+    tacks: () => { noise(0.08, 3000, 3000, 0.3, 'highpass'); noise(0.7, 5000, 1500, 0.08, 'highpass', 0.08); },
+    cone: () => { tone(160, 50, 0.22, 'sine', 0.35); noise(0.12, 900, 300, 0.2); },
+    bump: () => { tone(120, 60, 0.12, 'sine', 0.2); noise(0.06, 1200, 500, 0.12); },
+    boost: () => { tone(220, 880, 0.45, 'sawtooth', 0.09); noise(0.5, 600, 4000, 0.12); },
+    turbo: () => { tone(260, 1300, 0.7, 'sawtooth', 0.11); noise(0.8, 500, 6000, 0.14); tone(1040, 1560, 0.25, 'triangle', 0.12, 0.1); },
+    shield: () => { tone(660, 660, 0.12, 'triangle', 0.15); tone(990, 990, 0.25, 'triangle', 0.15, 0.1); },
+    ice: () => { tone(1800, 2400, 0.12, 'triangle', 0.14); tone(2400, 1200, 0.35, 'sine', 0.1, 0.08); },
+    bolt: () => { noise(0.5, 6000, 200, 0.4, 'lowpass'); tone(90, 35, 0.6, 'sine', 0.4); },
+    warn: () => { tone(1200, 1200, 0.08, 'square', 0.07); tone(1200, 1200, 0.08, 'square', 0.07, 0.16); },
+    gift: () => { tone(520, 1040, 0.3, 'triangle', 0.14); noise(0.5, 600, 3500, 0.1); },
+    block: () => tone(1400, 700, 0.2, 'triangle', 0.18),
+    finish: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.22, 'square', 0.12, i * 0.12)); tone(1047, 1047, 0.6, 'triangle', 0.14, 0.5); },
+    place: () => tone(784, 784, 0.15, 'triangle', 0.12),
+  };
+})();
+
+// ── 경기 상태 ────────────────────────────────────────────────────
+const cv = $('#cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+let race = null, names = [], mode = 'setup', raf = 0, lastTs = 0, acc = 0, slowT = 0, doneT = 0, evIdx = 0, paused = false;
+let parts = [], pops = [], confetti = [], bolts = [], flash = 0, lastLeadLog = -9, hudT = 0, timers = [];
+const cam = { s: 1, right: 0, init: false };
+
+function resize() {
+  const r = $('#view').getBoundingClientRect();
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = Math.max(50, r.width); H = Math.max(50, r.height);
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+}
+window.addEventListener('resize', () => { if (mode !== 'setup') resize(); });
+
+function show(which) { $('#setup').hidden = which !== 'setup'; $('#race').hidden = which !== 'race'; }
+
+function startRace(opts = {}) {
+  names = cfg.names.map((s, i) => (s || '').trim() || `${i + 1}번`);
+  const seed = opts.seed != null ? opts.seed >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0];
+  race = SIM.create({ n: names.length, len: cfg.len, seed });
+  parts = []; pops = []; confetti = []; bolts = []; flash = 0; evIdx = 0; acc = 0; slowT = 0; doneT = 0; lastLeadLog = -9; paused = false;
+  cam.init = false;
+  timers.forEach(clearTimeout); timers = [];
+  show('race'); $('#result').hidden = true; $('#log').innerHTML = ''; $('#banner').className = '';
+  resize(); buildHud();
+  if (opts.skipCount) { $('#count').hidden = true; mode = 'run'; } else { mode = 'count'; countdown(); }
+  lastTs = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
+}
+
+function toSetup() {
+  timers.forEach(clearTimeout); timers = [];
+  cancelAnimationFrame(raf); mode = 'setup'; race = null; show('setup'); renderSetup();
+}
+$('#go').addEventListener('click', () => startRace());
+$('#quit').addEventListener('click', toSetup);
+$('#edit').addEventListener('click', toSetup);
+$('#again').addEventListener('click', () => startRace());
+$('#copy').addEventListener('click', e => {
+  if (!race) return;
+  const order = [...race.cars].sort((a, b) => a.rank - b.rank);
+  const medal = ['🥇', '🥈', '🥉'];
+  const lines = order.map(c => {
+    const res = cfg.useResults ? (cfg.results[c.rank - 1] || '').trim() : '';
+    return `${medal[c.rank - 1] || '▫️'} ${c.rank}등 ${names[c.i]}${res ? ' — ' + res : ''}`;
+  });
+  const text = '🏁 악귀 레이싱 뽑기 결과\n' + lines.join('\n');
+  const done = () => { e.target.textContent = '복사했어요 ✓'; timers.push(setTimeout(() => { e.target.textContent = '📋 결과 복사'; }, 1600)); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => {});
+});
+
+function countdown() {
+  const box = $('#count'), lts = [...box.querySelectorAll('.lt')], txt = $('.txt', box);
+  box.hidden = false; lts.forEach(l => { l.className = 'lt'; }); txt.textContent = '준비';
+  const at = (ms, fn) => timers.push(setTimeout(fn, ms));
+  [3, 2, 1].forEach((num, k) => at(600 + k * 800, () => { lts[k].classList.add('on'); txt.textContent = String(num); sfx.beep(); }));
+  at(3000, () => { lts.forEach(l => { l.className = 'lt go'; }); txt.textContent = '출발!'; sfx.go(); mode = 'run'; });
+  at(3700, () => { box.hidden = true; });
+}
+
+// ── 옆 칸 (순위·중계·진행 막대) ──────────────────────────────────
+let rankRows = [], dots = [];
+function buildHud() {
+  const list = $('#rank .list'); list.innerHTML = ''; list.style.height = names.length * 38 + 'px';
+  rankRows = names.map((nm, i) => {
+    const r = el('div', 'r', `<span class="pos"></span><span class="sw"></span><span class="nm">${esc(nm)}</span><span class="st"></span>`);
+    r.style.setProperty('--c', COLORS[i]); list.appendChild(r); return r;
+  });
+  const box = $('#prog .dots'); box.innerHTML = '';
+  dots = names.map((_, i) => { const d = el('div', 'dot', String(i + 1)); d.style.setProperty('--c', COLORS[i]); box.appendChild(d); return d; });
+  updateHud(true);
+}
+function updateHud(force) {
+  const r = race; if (!r) return;
+  for (const c of r.cars) dots[c.i].style.left = Math.max(0, Math.min(100, c.x / r.L * 100)) + '%';
+  const now = performance.now();
+  if (!force && now - hudT < 130) return;
+  hudT = now;
+  const order = [...r.cars].sort((a, b) => (a.rank || 99) - (b.rank || 99) || b.x - a.x);
+  order.forEach((c, k) => {
+    const row = rankRows[c.i];
+    row.style.transform = `translateY(${k * 38}px)`;
+    row.style.zIndex = String(20 - k);
+    row.classList.toggle('fin', c.rank > 0);
+    row.children[0].textContent = String(k + 1);
+    row.children[3].textContent = c.rank ? '🏁' : c.shield ? '🛡️' : '';
+  });
+}
+function logLine(text, color) {
+  const box = $('#log'), d = el('div', '', text);
+  d.style.setProperty('--c', color || '#fff');
+  box.prepend(d);
+  while (box.children.length > 9) box.lastChild.remove();
+}
+function banner(text, color) {
+  const b = $('#banner'); b.textContent = text; b.style.setProperty('--c', color || '#fff');
+  b.className = ''; void b.offsetWidth; b.className = 'show';
+}
+
+// ── 사건 → 화면·소리 ────────────────────────────────────────────
+const EV = {
+  oil: { e: '🛢️', t: '미끄덩!', c: '#c9a6ff' }, puddle: { e: '💦', t: '첨벙!', c: '#7fd3ff' }, tacks: { e: '📌', t: '펑크!', c: '#ffc9c9' },
+  cone: { e: '🚧', t: '쾅!', c: '#ffb36b' }, boost: { e: '🚀', t: '부스터!', c: '#3ddc97' }, turbo: { e: '🎁', t: '대박 터보!', c: '#ffe66d' },
+  shield: { e: '🎁', t: '방패 획득!', c: '#6fe7ff' }, ice: { e: '🎁', t: '꽁꽁 얼음!', c: '#bfe9ff' }, bolt: { e: '⚡', t: '번개!', c: '#fff27a' },
+  bump: { e: '💥', t: '툭!', c: '#ffd9b8' },
+  gift: { e: '🚁', t: '응원 부스터!', c: '#3ddc97' }, block: { e: '🛡️', t: '방패로 막았다!', c: '#6fe7ff' },
+};
+function P(x, y, vx, vy, life, r0, r1, col, add) { if (parts.length < 700) parts.push({ x, y, vx, vy, life, max: life, r0, r1, col, add }); }
+function burst(x, y, n, speed, col, r0, life, add) {
+  for (let k = 0; k < n; k++) { const a = rnd(Math.PI * 2), sp = rnd(speed * 0.3, speed); P(x, y, Math.cos(a) * sp, Math.sin(a) * sp, rnd(life * 0.5, life), r0, 0.5, col, add); }
+}
+function handleEvents(live) {
+  const r = race;
+  for (; evIdx < r.events.length; evIdx++) {
+    const ev = r.events[evIdx], c = r.cars[ev.car], nm = names[ev.car], col = COLORS[ev.car];
+    const x = c.x - CAR_LEN / 2, y = carY(c);
+    if (ev.type === 'finish') {
+      if (c.rank === 1) {
+        logLine(`🏁 <b>${esc(nm)}</b> 1등으로 골인!`, col);
+        if (live) { banner(`🥇 ${nm} 1등!`, col); sfx.finish(); slowT = 0.9; spawnConfetti(160); }
+      } else {
+        logLine(`🏁 ${esc(nm)} ${c.rank}등`, col);
+        if (live) { sfx.place(); if (c.rank === r.n && r.n > 2) banner(`🐢 ${nm} 꼴찌…`, col); }
+      }
+      continue;
+    }
+    if (ev.type === 'warn') { logLine(`⚠️ 선두 <b>${esc(nm)}</b>에게 번개 경보!`, '#fff27a'); if (live) sfx.warn(); continue; }
+    if (ev.type === 'dronewarn') { logLine(`🚁 꼴찌 <b>${esc(nm)}</b>에게 응원 드론 출동!`, '#3ddc97'); continue; }
+    if (ev.type === 'lead') {
+      if (r.t - lastLeadLog > 1.5) { lastLeadLog = r.t; logLine(`👑 <b>${esc(nm)}</b> 선두로!`, col); }
+      continue;
+    }
+    const d = EV[ev.type]; if (!d) continue;
+    if (ev.type !== 'bump') logLine(`${d.e} <b>${esc(nm)}</b> ${d.t}`, col);
+    if (!live) continue;
+    if (ev.type !== 'bump') pops.push({ car: c.i, text: `${d.e} ${d.t}`, col: d.c, life: 1.25, max: 1.25, dy: 0 });
+    if (sfx[ev.type]) sfx[ev.type]();
+    switch (ev.type) {
+      case 'oil': burst(x, y, 12, 120, 'rgba(10,10,18,', 5, 0.6); break;
+      case 'puddle': burst(x, y, 20, 190, 'rgba(120,210,255,', 4, 0.5); break;
+      case 'tacks': burst(x, y, 10, 160, 'rgba(210,216,235,', 3, 0.45); break;
+      case 'bump': burst(x + 30, y, 8, 170, 'rgba(255,220,150,', 3, 0.3, true); break;
+      case 'cone': burst(x + 30, y, 16, 240, 'rgba(255,150,50,', 5, 0.6); break;
+      case 'boost': case 'gift': burst(x, y, 14, 170, 'rgba(61,220,151,', 4, 0.45, true); break;
+      case 'turbo': burst(x, y, 24, 240, 'rgba(255,230,109,', 5, 0.6, true); break;
+      case 'shield': case 'block': burst(x, y, 18, 170, 'rgba(111,231,255,', 4, 0.5, true); break;
+      case 'ice': burst(x, y, 16, 150, 'rgba(210,240,255,', 4, 0.6); break;
+      case 'bolt': {
+        burst(x, y, 22, 260, 'rgba(255,242,122,', 4, 0.5, true); flash = 1;
+        const pts = []; for (let k = 0; k <= 9; k++) pts.push({ x: x + (k === 9 ? 0 : rnd(-46, 46) * (1 - k / 12)), y: y - 900 + 900 * k / 9 });
+        bolts.push({ pts, life: 0.32, max: 0.32 });
+        break;
+      }
+    }
+  }
+}
+function spawnConfetti(n) {
+  for (let k = 0; k < n; k++) confetti.push({ x: rnd(W), y: rnd(-H * 0.6, -10), vx: rnd(-60, 60), vy: rnd(80, 260), rot: rnd(6.28), vr: rnd(-8, 8),
+    w: rnd(6, 12), h: rnd(4, 8), col: COLORS[k % COLORS.length], life: rnd(3, 5.5) });
+}
+
+// ── 한 프레임 ────────────────────────────────────────────────────
+function frame(ts) {
+  raf = requestAnimationFrame(frame);
+  const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000)); lastTs = ts;
+  let scale = 0;
+  if (mode === 'run' && !paused) {
+    scale = 1;
+    if (slowT > 0) { slowT -= dt; scale = 0.3; }   // 1등이 들어오는 순간은 느리게
+    acc += dt * scale;
+    while (acc >= STEP) { SIM.step(race, STEP); acc -= STEP; }
+    handleEvents(true);
+    if (race.done) { doneT += dt; if (doneT > 1.9) { mode = 'done'; showResult(); } }
+  }
+  updateFx(dt * scale, dt);
+  updateCam(dt);
+  render(ts / 1000);
+  updateHud(false);
+}
+
+function updateCam(dt) {
+  const r = race, trackH = TRACK_H;
+  const sFit = Math.min(1.9, (H - 120) / trackH);
+  let lead = -1e9, tail = 1e9, any = false;
+  for (const c of r.cars) {
+    if (c.finish !== null && r.t - c.finish > 1.0) continue;
+    any = true; lead = Math.max(lead, c.x); tail = Math.min(tail, c.x);
+  }
+  if (!any) { lead = r.L + 480; tail = r.L + 40; }
+  // 선두가 화면 66% 지점에 오고, 꼴찌까지 한 화면에 담기게 (너무 벌어지면 선두를 따라가요)
+  let sT = Math.min(sFit, W / ((lead - tail + CAR_LEN + 150) / 0.66));
+  sT = Math.max(sT, sFit * 0.55);
+  if (!cam.init) { cam.s = sT; cam.right = lead + (W / cam.s) * 0.34; cam.init = true; return; }
+  cam.s += (sT - cam.s) * (1 - Math.exp(-dt * 3));
+  cam.right += (lead + (W / cam.s) * 0.34 - cam.right) * (1 - Math.exp(-dt * 7));
+}
+
+function updateFx(vdt, rdt) {
+  const r = race;
+  if (vdt > 0) for (const c of r.cars) {
+    const y = carY(c), rear = c.x - CAR_LEN, mid = c.x - CAR_LEN / 2;
+    if (c.v > 40 && Math.random() < vdt * 10) P(rear, y + rnd(-5, 5), rnd(-60, -20), rnd(-7, 7), 0.5, 2.5, 8, 'rgba(170,180,215,');
+    if (c.boostT > 0) for (let k = 0; k < 2; k++) if (Math.random() < vdt * 45)
+      P(rear + 4, y + rnd(-7, 7), rnd(-320, -160), rnd(-30, 30), 0.32, 6, 1, c.turbo > 0 ? 'rgba(120,200,255,' : 'rgba(255,170,60,', true);
+    if (c.wetT > 0 && Math.random() < vdt * 30) P(mid + rnd(-25, 25), y + (Math.random() < 0.5 ? -18 : 18), rnd(-30, 30), rnd(-60, 60), 0.4, 3, 1, 'rgba(120,210,255,');
+    if (c.flatT > 0 && Math.random() < vdt * 16) P(rear + 12, y + 17, rnd(-60, -30), rnd(10, 30), 0.8, 4, 14, 'rgba(60,62,75,');
+    if (c.spinT > 0 && Math.random() < vdt * 30) P(mid + rnd(-20, 20), y + rnd(-15, 15), rnd(-40, 40), rnd(-40, 40), 0.6, 4, 16, 'rgba(220,225,240,');
+  }
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.life -= vdt;
+    if (p.life <= 0) { parts.splice(i, 1); continue; }
+    p.x += p.vx * vdt; p.y += p.vy * vdt; p.vx *= 1 - 1.5 * vdt; p.vy *= 1 - 1.5 * vdt;
+  }
+  for (let i = pops.length - 1; i >= 0; i--) { const p = pops[i]; p.life -= vdt; p.dy += 34 * vdt; if (p.life <= 0) pops.splice(i, 1); }
+  for (let i = bolts.length - 1; i >= 0; i--) { bolts[i].life -= rdt; if (bolts[i].life <= 0) bolts.splice(i, 1); }
+  flash = Math.max(0, flash - rdt * 3.2);
+  for (let i = confetti.length - 1; i >= 0; i--) {
+    const q = confetti[i]; q.life -= rdt;
+    if (q.life <= 0 || q.y > H + 30) { confetti.splice(i, 1); continue; }
+    q.vy += 120 * rdt; q.x += q.vx * rdt; q.y += q.vy * rdt; q.rot += q.vr * rdt; q.vx *= 1 - 0.6 * rdt;
+  }
+  if (mode === 'done' && confetti.length < 60 && Math.random() < rdt * 6) spawnConfetti(12);
+}
+
+// ── 그리기 ──────────────────────────────────────────────────────
+function rr(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+const FONT = '"Pretendard","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif';
+
+function render(t) {
+  const r = race; if (!r) return;
+  const trackH = TRACK_H, s = cam.s || 1;
+  const vw = W / s, vh = H / s, x0 = cam.right - vw, x1 = cam.right, y0 = trackH / 2 - vh / 2, y1 = y0 + vh;
+  cam.top = y0;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#090b1a'); bg.addColorStop(0.5, '#11153a'); bg.addColorStop(1, '#090b1a');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(s * DPR, 0, 0, s * DPR, -x0 * s * DPR, -y0 * s * DPR);
+
+  drawScenery(r, x0, x1, y0, y1, trackH);
+  drawTrack(r, x0, x1, trackH);
+  for (const tr of r.traps) if (tr.x > x0 - 90 && tr.x < x1 + 90) drawTrap(tr, EDGE + tr.y, t);
+  for (const c of r.cars) drawCar(c, t);
+  drawParticles();
+  drawGantry(r, trackH);
+  drawPending(r, t, s);
+  drawBolts(s);
+  for (const c of r.cars) drawTag(c, s);
+  drawPops(r, s);
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawEdgeChips(r, x0, y0, s);
+  for (const q of confetti) {
+    ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(q.rot); ctx.globalAlpha = Math.min(1, q.life);
+    ctx.fillStyle = q.col; ctx.fillRect(-q.w / 2, -q.h / 2, q.w, q.h); ctx.restore();
+  }
+  if (flash > 0) { ctx.fillStyle = `rgba(255,255,255,${flash * 0.45})`; ctx.fillRect(0, 0, W, H); }
+}
+
+function glowDot(x, y, rad, col) {
+  ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = 16; ctx.fillStyle = col;
+  ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.2832); ctx.fill(); ctx.restore();
+}
+function board(x, y, w, h, text, col) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,12,28,.92)'; rr(x, y, w, h, 10); ctx.fill();
+  ctx.shadowColor = col; ctx.shadowBlur = 18; ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.stroke();
+  ctx.shadowBlur = 10; ctx.fillStyle = col; ctx.font = `900 ${Math.round(h * 0.42)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x + w / 2, y + h / 2 + 1, w - 24);
+  ctx.restore();
+}
+const BOARDS = ['AKGUI GRAND PRIX', '겜악귀들의 천국', '오늘의 운은 누구에게?', 'FULL THROTTLE', '함정 조심!', 'NEON CIRCUIT'];
+function drawScenery(r, x0, x1, y0, y1, trackH) {
+  if (ready(IMG.bg)) {   // 한 장을 거울처럼 번갈아 뒤집어 이어 붙여요 — 이음매가 안 보여요
+    const h = Math.max(900, y1 - y0), w = h * IMG.bg.width / IMG.bg.height, top = trackH / 2 - h / 2;
+    for (let k = Math.floor(x0 / w); k * w < x1; k++) {
+      ctx.save();
+      if (k & 1) { ctx.translate((k + 1) * w, top); ctx.scale(-1, 1); } else ctx.translate(k * w, top);
+      ctx.drawImage(IMG.bg, 0, 0, w + 1, h);
+      ctx.restore();
+    }
+    ctx.fillStyle = 'rgba(8,10,28,.25)'; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  }
+  for (let k = Math.floor(x0 / 260); k * 260 <= x1; k++) {
+    const col = (k & 1) ? '#ff4d6d' : '#4cc9f0';
+    glowDot(k * 260, -14, 4, col); glowDot(k * 260 + 130, trackH + 14, 4, col);
+  }
+  const m = BOARDS.length;
+  if (y0 > -90) return;   // 화면이 낮으면 간판이 반쯤 잘려요 — 아예 안 그려요
+  for (let k = Math.floor((x0 - 1300) / 1800); k * 1800 <= x1 + 400; k++) {
+    const idx = ((k % m) + m) % m;
+    board(k * 1800 + 500, -84, 300, 50, BOARDS[idx], (k & 1) ? '#3ddc97' : '#b388ff');
+    board(k * 1800 + 1300, trackH + 34, 300, 50, BOARDS[(idx + 3) % m], (k & 1) ? '#ffc233' : '#4cc9f0');
+  }
+}
+
+function drawTrack(r, x0, x1, trackH) {
+  const top = EDGE, bot = trackH - EDGE;
+  const xa = Math.max(x0, -900), xb = Math.min(x1, r.L + 1500);
+  if (xb <= xa) return;
+  ctx.fillStyle = '#141830'; ctx.fillRect(xa, 6, xb - xa, trackH - 12);
+  const kb = 56;
+  for (let k = Math.floor(xa / kb); k * kb < xb; k++) {
+    ctx.fillStyle = (k & 1) ? '#e9ecff' : '#ff4d6d';
+    ctx.fillRect(k * kb, top - 12, kb + 0.5, 12); ctx.fillRect(k * kb, bot, kb + 0.5, 12);
+  }
+  const g = ctx.createLinearGradient(0, top, 0, bot);
+  g.addColorStop(0, '#191d30'); g.addColorStop(0.5, '#242941'); g.addColorStop(1, '#191d30');
+  ctx.fillStyle = g; ctx.fillRect(xa, top, xb - xa, bot - top);
+  // 아스팔트 얼룩 — 달리는 느낌이 나게
+  for (let k = Math.floor(xa / 34); k * 34 < xb; k++) {
+    const h = Math.abs(Math.sin(k * 127.1) * 43758.5453) % 1, q = Math.abs(Math.sin(k * 311.7) * 24634.6345) % 1;
+    ctx.fillStyle = h > 0.5 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.16)';
+    ctx.fillRect(k * 34 + q * 20, top + h * (bot - top - 4), 10 + q * 26, 2.5);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 4; ctx.setLineDash([54, 46]);
+  const sx = Math.floor(xa / 100) * 100;
+  ctx.beginPath(); for (let i = 1; i < SIM.LANES; i++) { const y = top + i * SIM.LANE; ctx.moveTo(sx, y); ctx.lineTo(xb, y); } ctx.stroke(); ctx.setLineDash([]);
+  if (x0 < 40 && x1 > -10) { ctx.fillStyle = '#e9ecff'; ctx.fillRect(6, top, 8, bot - top); }
+  for (const p of [0.25, 0.5, 0.75]) {
+    const x = r.L * p;
+    if (x < x0 - 100 || x > x1 + 100) continue;
+    ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(x - 2, top, 4, bot - top);
+    board(x - 42, -46, 84, 32, `${p * 100}%`, '#8f98c0');
+  }
+  if (x1 > r.L - 10 && x0 < r.L + 60) {   // 결승선 체크무늬
+    const q = 24;
+    for (let col = 0; col < 3; col++) for (let row = 0; row < (bot - top) / q; row++) {
+      ctx.fillStyle = ((col + row) & 1) ? '#f2f4ff' : '#11131f';
+      ctx.fillRect(r.L + col * q, top + row * q, q + 0.5, q + 0.5);
+    }
+  }
+}
+
+function drawGantry(r, trackH) {
+  const x = r.L + 36;
+  board(x - 110, Math.max(-86, cam.top + 4), 220, 56, '🏁 FINISH', '#ffc233');
+  glowDot(x, -14, 7, '#ffc233'); glowDot(x, trackH + 14, 7, '#ffc233');
+}
+
+const TRAP_W = { oil: 84, puddle: 84, tacks: 68, cone: 52, boost: 92, box: 56 };
+function sprite(im, w) { if (ready(im)) { const h = w * im.height / im.width; ctx.drawImage(im, -w / 2, -h / 2, w, h); } }
+function drawTrap(tr, y, t) {
+  const gone = tr.gone === null ? 0 : race.t - tr.gone;
+  if (gone > 0.7) return;
+  ctx.save(); ctx.translate(tr.x, y);
+  if (tr.kind === 'cone' && gone > 0) { ctx.globalAlpha = 1 - gone / 0.7; ctx.translate(gone * 330, -gone * 150); ctx.rotate(gone * 14); }
+  if (tr.kind === 'box') {
+    if (gone > 0) { ctx.globalAlpha = 1 - gone / 0.7; ctx.scale(1 + gone * 1.6, 1 + gone * 1.6); }
+    const k = 1 + Math.sin(t * 5 + tr.x) * 0.07; ctx.scale(k, k); ctx.rotate(Math.sin(t * 2.4 + tr.x) * 0.12);
+    ctx.shadowColor = '#c58bff'; ctx.shadowBlur = 22;
+  }
+  if (tr.kind === 'boost') { ctx.shadowColor = '#3dff7a'; ctx.shadowBlur = 14 + Math.sin(t * 8) * 8; }
+  sprite(IMG[tr.kind], TRAP_W[tr.kind]);
+  ctx.restore();
+}
+
+function drawCar(c, t) {
+  const y = carY(c), x = c.x - CAR_LEN / 2;
+  let ang = c.v > 5 ? Math.atan2(c.vy, Math.max(c.v, 120)) * 0.75 : 0, ox = 0;
+  if (c.spinT > 0) ang += (1 - c.spinT / c.spinDur) * Math.PI * 4;
+  if (c.flatT > 0) ang += Math.sin(t * 22) * 0.06;
+  if (c.bumpT > 0) { ox += Math.sin(t * 90) * 6 * c.bumpT; ang += Math.sin(t * 60) * 0.3 * c.bumpT; }
+  if (c.stunT > 0) ox += Math.sin(t * 120) * 2.2;
+  ctx.save(); ctx.translate(x + ox, y);
+  ctx.save(); ctx.translate(3, 6); ctx.rotate(ang); ctx.fillStyle = 'rgba(0,0,0,.42)'; rr(-CAR_LEN / 2, -20, CAR_LEN, 40, 14); ctx.fill(); ctx.restore();
+  ctx.rotate(ang);
+  if (c.finish === null || c.v > 20) {   // 전조등 빛
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const hb = ctx.createLinearGradient(40, 0, 165, 0); hb.addColorStop(0, 'rgba(255,247,194,.24)'); hb.addColorStop(1, 'rgba(255,247,194,0)');
+    ctx.fillStyle = hb; ctx.beginPath(); ctx.moveTo(38, -10); ctx.lineTo(165, -30); ctx.lineTo(165, 30); ctx.lineTo(38, 10); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  if (c.boostT > 0) {   // 불꽃
+    const big = c.turbo > 0, len = (big ? 66 : 42) + Math.random() * 22;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = big ? 'rgba(90,170,255,.85)' : 'rgba(255,120,30,.85)';
+    ctx.beginPath(); ctx.moveTo(-40, -11); ctx.lineTo(-40 - len, 0); ctx.lineTo(-40, 11); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = big ? 'rgba(210,240,255,.95)' : 'rgba(255,230,120,.95)';
+    ctx.beginPath(); ctx.moveTo(-40, -6); ctx.lineTo(-40 - len * 0.6, 0); ctx.lineTo(-40, 6); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  if (ready(IMG.cars[c.i])) sprite(IMG.cars[c.i], CAR_LEN + 4);
+  else { ctx.fillStyle = COLORS[c.i]; rr(-CAR_LEN / 2, -20, CAR_LEN, 40, 12); ctx.fill(); }
+  if (c.stunT > 0 && Math.sin(t * 50) > 0) { ctx.fillStyle = 'rgba(255,246,140,.45)'; rr(-CAR_LEN / 2, -21, CAR_LEN, 42, 14); ctx.fill(); }
+  if (c.iceT > 0) { ctx.save(); ctx.globalAlpha = 0.78 * Math.min(1, c.iceT / 0.25); ctx.scale(1.35, 0.8); sprite(IMG.ice, 88); ctx.restore(); }
+  if (c.shield) {
+    const p = 0.6 + Math.sin(t * 6) * 0.25;
+    ctx.fillStyle = 'rgba(111,231,255,.10)'; ctx.strokeStyle = `rgba(111,231,255,${p})`; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.ellipse(0, 0, 58, 32, 0, 0, 6.2832); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawParticles() {
+  for (const p of parts) {
+    const k = p.life / p.max, rad = p.r1 + (p.r0 - p.r1) * k;
+    if (p.add) ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = p.col + (k * 0.85).toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, rad), 0, 6.2832); ctx.fill();
+    if (p.add) ctx.globalCompositeOperation = 'source-over';
+  }
+}
+
+function drawPending(r, t, s) {
+  if (r.bolt) {   // 번개 경고
+    const c = r.cars[r.bolt.car], x = c.x - CAR_LEN / 2, y = carY(c), p = Math.max(0, r.bolt.t / 0.9), on = Math.sin(t * 34) > 0;
+    ctx.save(); ctx.strokeStyle = on ? '#fff27a' : '#ff4d6d'; ctx.lineWidth = 3 / s;
+    ctx.beginPath(); ctx.arc(x, y, 40 + 46 * p, 0, 6.2832); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - 64, y); ctx.lineTo(x - 46, y); ctx.moveTo(x + 46, y); ctx.lineTo(x + 64, y); ctx.stroke();
+    ctx.fillStyle = on ? '#fff27a' : '#ff4d6d'; ctx.font = `900 ${26 / s}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('⚡', x, y - 40 - 20 / s);
+    ctx.restore();
+  }
+  if (r.drone) {   // 응원 드론
+    const c = r.cars[r.drone.car], x = c.x - CAR_LEN / 2, y = carY(c), p = 1 - Math.max(0, r.drone.t / 0.9);
+    const dx = x - 150 * (1 - p), dy = y - 46 - 150 * (1 - p);
+    ctx.save(); ctx.translate(dx, dy);
+    ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, 6); ctx.lineTo(0, 24); ctx.stroke();
+    ctx.fillStyle = '#3ddc97'; rr(-7, 22, 14, 16, 4); ctx.fill();
+    ctx.rotate(Math.sin(t * 9) * 0.08); sprite(IMG.drone, 58);
+    ctx.restore();
+  }
+}
+
+function drawBolts(s) {
+  for (const b of bolts) {
+    const k = b.life / b.max;
+    ctx.save(); ctx.globalAlpha = k; ctx.shadowColor = '#fff27a'; ctx.shadowBlur = 24; ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#fff27a'; ctx.lineWidth = 7 / s;
+    ctx.beginPath(); b.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 / s; ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawTag(c, s) {
+  const k = 1 / s, x = c.x - CAR_LEN / 2, y = carY(c);
+  const text = c.rank ? `${c.rank}등 ${names[c.i]}` : names[c.i];
+  ctx.font = `800 ${13 * k}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const w = ctx.measureText(text).width + 14 * k, h = 19 * k, ty = y - 19 - 5 * k - h / 2;
+  ctx.fillStyle = 'rgba(8,10,20,.80)'; rr(x - w / 2, ty - h / 2, w, h, h / 2); ctx.fill();
+  ctx.strokeStyle = COLORS[c.i]; ctx.lineWidth = 1.5 * k; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.fillText(text, x, ty + 0.5 * k);
+}
+
+function drawPops(r, s) {
+  const k = 1 / s;
+  for (const p of pops) {
+    const c = r.cars[p.car], x = c.x - CAR_LEN / 2, y = carY(c) - 19 - 30 * k - p.dy * k;
+    const a = Math.min(1, p.life / 0.35), grow = Math.min(1, (p.max - p.life) / 0.12);
+    ctx.save(); ctx.globalAlpha = a; ctx.font = `900 ${(14 + 8 * grow) * k}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 5 * k; ctx.strokeStyle = 'rgba(6,8,16,.9)'; ctx.lineJoin = 'round'; ctx.strokeText(p.text, x, y);
+    ctx.fillStyle = p.col; ctx.fillText(p.text, x, y);
+    ctx.restore();
+  }
+}
+
+function drawEdgeChips(r, x0, y0, s) {   // 화면 왼쪽 밖으로 처진 차는 가장자리에 표시
+  for (const c of r.cars) {
+    if (c.finish !== null) continue;
+    if ((c.x - x0) * s > -4) continue;
+    const y = (carY(c) - y0) * s, text = `◀ ${names[c.i]}`;
+    ctx.font = `800 13px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(text).width + 16;
+    ctx.fillStyle = 'rgba(8,10,20,.85)'; rr(6, y - 12, w, 24, 12); ctx.fill();
+    ctx.strokeStyle = COLORS[c.i]; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.fillText(text, 14, y + 1);
+  }
+}
+
+// ── 결과 ────────────────────────────────────────────────────────
+function showResult() {
+  const r = race, order = [...r.cars].sort((a, b) => a.rank - b.rank), t1 = order[0].finish;
+  const pod = $('#podium'); pod.innerHTML = '';
+  const medal = ['🥇', '🥈', '🥉'];
+  (order.length >= 3 ? [order[1], order[0], order[2]] : [order[1], order[0]]).forEach(c => {
+    const d = el('div', 'pd p' + c.rank, `<div class="medal">${medal[c.rank - 1]}</div><img src="${IMG.cars[c.i].src}" alt=""><div class="pn">${esc(names[c.i])}</div><div class="pb">${c.rank}등</div>`);
+    d.style.setProperty('--c', COLORS[c.i]); pod.appendChild(d);
+  });
+  const tb = $('#table'); tb.innerHTML = '';
+  tb.className = order.length > 4 ? 'two' : ''; tb.style.gridTemplateRows = `repeat(${Math.ceil(order.length / 2)}, auto)`;
+  order.forEach(c => {
+    const res = cfg.useResults ? (cfg.results[c.rank - 1] || '').trim() : '';
+    const tm = c.rank === 1 ? c.finish.toFixed(2) + '초' : '+' + (c.finish - t1).toFixed(2) + '초';
+    const row = el('div', 'tr', `<span class="rk">${c.rank}등</span><span class="sw"></span><span class="nm">${esc(names[c.i])}</span>` +
+      `<span class="tm">${tm}</span>${res ? `<span class="rs">${esc(res)}</span>` : ''}`);
+    row.style.setProperty('--c', COLORS[c.i]); tb.appendChild(row);
+  });
+  $('#seed').textContent = `경기 번호 ${r.seed} · 선두가 ${r.leadChanges}번 바뀌었어요`;
+  $('#copy').textContent = '📋 결과 복사';
+  $('#result').hidden = false;
+  spawnConfetti(80);
+}
+
+// ── 시작 ────────────────────────────────────────────────────────
+renderSetup();
+if (Q.has('auto')) {
+  const n = Math.max(MINN, Math.min(MAXN, parseInt(Q.get('auto'), 10) || 3));
+  const given = (Q.get('names') || '').split(',').map(s => s.trim()).filter(Boolean);
+  cfg.names = Array.from({ length: n }, (_, i) => given[i] || '');
+  if (SIM.SECONDS[Q.get('len')]) cfg.len = Q.get('len');
+  if (Q.has('res')) { cfg.useResults = true; cfg.results = Q.get('res').split(','); }
+  cfg.sound = false;
+  startRace({ seed: Q.has('seed') ? parseInt(Q.get('seed'), 10) : undefined, skipCount: true });
+  const ff = Q.has('end') ? 9999 : parseFloat(Q.get('ff') || '0');
+  while (race.t < ff && !race.done) SIM.step(race, STEP);
+  handleEvents(false);
+  if (Q.has('pause')) paused = true;
+  if (Q.has('end')) doneT = 5;
+}
+window.__race = () => race;
+})();
+</script>
+</body>
+</html>

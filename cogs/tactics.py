@@ -64,6 +64,10 @@ PORT = int(os.getenv("PORT", "8080"))
 BASE_URL = os.getenv("TACTICS_BASE_URL", "https://akgui-bot.fly.dev").rstrip("/")
 PAGE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                          "config", "tactics", "board.html")
+# 🏁 레이싱 뽑기 — 작전판과 상관없지만 봇의 웹 서버가 여기 하나라 같이 내보내요. 파일 하나로 끝나는
+#    화면이에요(서버 저장·DB 없음, 경기는 브라우저에서 계산). 검사는 scripts/test_race_sim.js.
+RACE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "config", "race", "index.html")
 MAX_BODY = 256 * 1024
 WS_MAX = 512 * 1024        # 장면 하나를 통째로 보내는 연산(sadd)이 들어갈 크기
 SAVE_GAP = 1.0
@@ -248,6 +252,10 @@ def build_web_app(page_html: str, session_getter, poster=None, inviter=None, nam
     async def health(request: web.Request) -> web.Response:
         return web.Response(text="ok")
 
+    async def race(request: web.Request) -> web.StreamResponse:
+        # no-cache = 바뀌었는지 매번 물어보고, 그대로면 다시 안 받아요(배포하면 바로 새 화면).
+        return web.FileResponse(RACE_PATH, headers={**NOINDEX, "Cache-Control": "no-cache"})
+
     async def on_shutdown(app: web.Application) -> None:
         await hub.close_all()
 
@@ -271,6 +279,8 @@ def build_web_app(page_html: str, session_getter, poster=None, inviter=None, nam
         r.add_get(f"/api/board/{kind}/{{key}}/{{pw}}", board_get(kind))
         r.add_get(f"/ws/{kind}/{{key}}/{{pw}}", ws_route(kind))
     r.add_get("/healthz", health)
+    r.add_get("/race", race)
+    r.add_static("/race/img", os.path.join(os.path.dirname(RACE_PATH), "img"))
     return app
 
 

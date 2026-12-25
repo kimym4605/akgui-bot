@@ -339,6 +339,13 @@ async def run():
         check("256KB 넘으면 거절(413)", r.status == 413)
         r = await c.get("/healthz")
         check("healthz", r.status == 200)
+        r = await c.get("/race"); t = await r.text()   # 🏁 레이싱 뽑기 (같은 웹 서버에서 내보내요)
+        check("레이싱 뽑기 화면 200", r.status == 200 and "text/html" in r.headers["Content-Type"]
+              and "/*SIM-BEGIN*/" in t and "레이싱" in t, str(r.status))
+        r = await c.get("/race/img/car1.webp")
+        check("레이싱 그림 200", r.status == 200 and (await r.read())[8:12] == b"WEBP")
+        r = await c.get("/race")
+        check("레이싱도 검색 노출 막음", r.headers.get("X-Robots-Tag") == "noindex")
         r = await c.post(f"/api/board/e/{tok}/post")
         check("올릴 곳(poster) 없으면 503", r.status == 503)
 
