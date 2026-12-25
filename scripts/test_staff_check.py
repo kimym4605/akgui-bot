@@ -1,4 +1,4 @@
-"""`/팀짜기` 운영진 제한 검증. 디스코드에 접속하지 않고 확인해요.
+"""운영진 제한(`staff_check`) 검증. 디스코드에 접속하지 않고 확인해요.
 
 2026-10-05에 붙였어요. 여기서 확인하는 것:
   1) 운영진 역할(이모지 붙은 실제 이름)은 통과한다
@@ -8,7 +8,6 @@
   5) administrator 권한은 이름과 무관하게 통과한다 (역할 이름이 바뀌어도 잠기지 않는 비상구)
   6) DM(서버 밖)에서는 막힌다
   7) 거절 안내는 ephemeral이고, 서버에 실제로 있는 역할 이름을 그대로 보여준다
-  8) 🎲 베팅 버튼은 여전히 누구나 누를 수 있다 (코인 소비처라 좁히면 안 돼요)
 """
 import asyncio
 import os
@@ -129,7 +128,7 @@ check("discord.Member가 아니면 거절", staff_check.is_staff(FakeUser()) is 
 check("None도 거절", staff_check.is_staff(None) is False)
 
 print("7) 데코레이터의 거절 안내")
-predicate = staff_check.restrict_to_staff("`/팀짜기`", hint="편성은 `/팀보기` 로 볼 수 있어요.")
+predicate = staff_check.restrict_to_staff("`/시험명령`", hint="대신 `/다른명령` 을 쓰세요.")
 # app_commands.check는 함수에 __discord_app_commands_checks__를 붙여요. 거기서 꺼내 직접 돌려요.
 dummy = type("Dummy", (), {})()
 decorated = predicate(dummy)
@@ -142,8 +141,8 @@ check("안내를 1건 보냈다", len(it.response.sent) == 1)
 if it.response.sent:
     content, kwargs = it.response.sent[0]
     check("본인에게만 보인다(ephemeral)", kwargs.get("ephemeral") is True)
-    check("명령어 이름이 들어있다", "/팀짜기" in content, content)
-    check("힌트가 들어있다", "/팀보기" in content, content)
+    check("명령어 이름이 들어있다", "/시험명령" in content, content)
+    check("힌트가 들어있다", "/다른명령" in content, content)
     check("서버의 실제 역할 이름을 그대로 보여준다", "👑 방장" in content and "🥈 부방장" in content, content)
     check("일반 역할은 안 섞인다", "잼민이" not in content and "타격대" not in content, content)
     print(f"    └ 실제 문구: {content}")
@@ -151,44 +150,6 @@ if it.response.sent:
 it2 = FakeInteraction(FakeMember(["👑 방장"]), GUILD)
 check("운영진은 True이고 안내를 안 보낸다",
       asyncio.run(pred(it2)) is True and it2.response.sent == [])
-
-print("8) /팀짜기에 체크가 실제로 붙었고, 🎲 베팅 버튼은 안 좁혀졌다")
-os.chdir(BOT_DIR)
-from dotenv import load_dotenv  # noqa: E402
-
-load_dotenv(os.path.join(BOT_DIR, ".env"))
-os.environ["MONGODB_DB_NAME"] = "agwi_staff_test"
-os.environ["BIRTHDAY_DB_NAME"] = "agwi_staff_test"
-from discord.ext import commands as dcommands  # noqa: E402
-
-
-async def load_and_inspect():
-    bot = dcommands.Bot(command_prefix="!", intents=discord.Intents.default())
-    await bot.load_extension("cogs.team")
-    cmd = bot.tree.get_command("팀짜기")
-    check("/팀짜기 등록됨", cmd is not None)
-    check("체크가 1개 이상 붙었다", bool(cmd.checks), str(cmd.checks))
-    check("설명에 [운영진] 표시", "운영진" in cmd.description, cmd.description)
-    # 운영진이 아니면 실제로 거절되는지 체크 체인으로 확인해요.
-    it3 = FakeInteraction(FakeMember(["잼민이"]), GUILD)
-    results = [await c(it3) for c in cmd.checks]
-    check("체크 체인이 일반 유저를 거절", all(r is False for r in results), str(results))
-    # /팀보기는 그대로 열려 있어야 해요(편성을 못 보면 막힌 사람이 할 게 없어요).
-    view_cmd = bot.tree.get_command("팀보기")
-    check("/팀보기는 제한 없음", view_cmd is not None and not view_cmd.checks)
-    return bot
-
-
-bot = asyncio.run(load_and_inspect())
-
-
-src = open(os.path.join(BOT_DIR, "cogs", "team.py"), encoding="utf-8").read()
-bet_block = src[src.index("async def bet(self"): src.index("async def bet(self") + 900]
-check(
-    "🎲 베팅 버튼에 소유자/운영진 검사가 없다",
-    "is_staff" not in bet_block and "_is_owner" not in bet_block,
-    "베팅 버튼이 좁혀졌어요 - 코인 소비처라 누구나 눌러야 해요",
-)
 
 print()
 if failures:

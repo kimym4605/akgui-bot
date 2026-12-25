@@ -45,6 +45,9 @@ ALLOW = {
     # `scripts/test_match_store.py` [4]가 확인해요.
     "match_store.save_mmr",
     "match_store.save_rr",       # 📈 같은 이유 — v1 mmr-history 응답이 오면 `on_response`가 불러요
+    # `/팀짜기`(2026-12-26 삭제)의 맵 드롭다운이 쓰던 함수. 경매 사이트에서 맵을 잘못 골라
+    # 기록했을 때 손으로 고칠 유일한 방법이라 남겨 둔다.
+    "scrim_record_store.set_match_map",
 }
 
 

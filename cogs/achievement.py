@@ -53,7 +53,7 @@ MEDALS = ["🥇", "🥈", "🥉"]
 def _kda_text(kda: dict) -> str:
     """내전 누적 KDA를 한 덩어리로. 경기 기록이 붙은 경기만 센 값이에요.
 
-    통산 승패(`/팀짜기` 보고로 쌓임)보다 판수가 적은 게 정상이에요 — 라이엇 전적에서
+    통산 승패(경매 사이트 결과 기록으로 쌓임)보다 판수가 적은 게 정상이에요 — 라이엇 전적에서
     경기를 못 찾은 판은 KDA가 없어요. 그래서 '몇 판 기준'인지를 꼭 같이 적어요."""
     matches = kda["matches"]
     kills, deaths, assists = kda["kills"], kda["deaths"], kda["assists"]
@@ -226,7 +226,7 @@ async def build_achievement_embed(
 def scrim_empty_text(target: discord.abc.User) -> str:
     return (
         f"**{target.display_name}**님의 내전 기록이 아직 없어요.\n"
-        "-# `/팀짜기`로 팀을 나눈 뒤 결과 버튼(**A팀 승리** / **B팀 승리**)을 누르면 기록돼요."
+        "-# [내전 경매 사이트](https://naejeon-auction.fly.dev)에서 경매를 하고 진행자가 경기 결과를 누르면 기록돼요."
     )
 
 
@@ -288,8 +288,7 @@ async def build_scrim_embed(target: discord.abc.User) -> discord.Embed | None:
             name="🗺️ 맵별 성적",
             value=(
                 "아직 맵이 기록된 경기가 없어요.\n"
-                "-# `/팀짜기`의 **🗺️ 맵** 버튼으로 맵을 정해두거나, "
-                "승리 보고 뒤에 뜨는 맵 드롭다운에서 골라주세요."
+                "-# 내전 경매 사이트에서 경기 결과를 기록할 때 맵을 고르면 쌓여요."
             ),
             inline=False,
         )
@@ -334,8 +333,8 @@ async def attach_scrim_card(target: discord.abc.User, embed: discord.Embed) -> d
     embed.clear_fields()
     embed.set_image(url=f"attachment://{SCRIM_CARD_FILE}")
     if not map_rows:
-        embed.description = ("-# 🗺️ 맵별 성적은 `/팀짜기`의 **🗺️ 맵** 버튼이나 승리 보고 뒤 "
-                             "맵 드롭다운으로 맵을 정하면 쌓여요.")
+        embed.description = ("-# 🗺️ 맵별 성적은 내전 경매 사이트에서 경기 결과를 기록할 때 "
+                             "맵을 고르면 쌓여요.")
     return discord.File(io.BytesIO(png), filename=SCRIM_CARD_FILE)
 
 
@@ -446,7 +445,7 @@ class Achievement(commands.Cog):
         else:
             embed.add_field(
                 name=f"⚔️ 내전 (시즌 {season})",
-                value="아직 기록된 경기가 없어요. `/팀짜기` 후 결과 버튼을 눌러주세요.",
+                value="아직 기록된 경기가 없어요. 내전 경매 사이트에서 경기 결과를 기록하면 쌓여요.",
                 inline=False,
             )
 
@@ -493,7 +492,7 @@ class Achievement(commands.Cog):
             if note:
                 embed.add_field(name="📝 이번 주 이야기", value=note, inline=False)
 
-        embed.set_footer(text="악귀력은 /전적 을 돌린 사람만 집계돼요 · 내전은 /팀짜기 결과 보고 기준")
+        embed.set_footer(text="악귀력은 /전적 을 돌린 사람만 집계돼요 · 내전은 경매 사이트 결과 기록 기준")
         if board_file is not None:
             await interaction.followup.send(embed=embed, file=board_file)
         else:

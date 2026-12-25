@@ -17,7 +17,7 @@ os.environ["BIRTHDAY_DB_NAME"] = "agwi_profile_test"
 import discord
 from discord.ext import commands
 
-TARGET_COGS = ["attendance", "achievement", "team", "rank", "betting", "mission", "coin",
+TARGET_COGS = ["attendance", "achievement", "rank", "betting", "mission", "coin",
                "card_gacha", "fishing", "assistant", "ops_report", "weekly_mvp", "weapon_titles", "match_map", "suggestion", "voice_rank", "events", "attend_remind", "fishing_contest",
                # 🚨 2026-10-27까지 **여기 빠져 있었어요.** `bot.py`에는 올라가 있는데
                #    이 관문만 안 보고 있었어요(🪙 상설 패널을 붙이다 드러났어요).
@@ -58,7 +58,7 @@ TARGET_COGS = ["attendance", "achievement", "team", "rank", "betting", "mission"
                "auto_attend",
                # ✅ 2026-12-26 신설. 🚪 서버를 나간 사람을 방장-매니저에 알림 (명령어 없음)
                "member_leave"]
-NEW_COMMANDS = {"프로필", "업적", "내전전적", "주간랭킹", "내전시즌", "팀짜기", "팀보기",
+NEW_COMMANDS = {"프로필", "업적", "내전전적", "주간랭킹", "내전시즌",
                 "카드뽑기", "도감", "카드확률", "낚시", "어항", "낚시도감", "물고기판매", "낚시왕",
                 "낚시확률", "도움", "서버리포트", "주간mvp", "배너갱신","건의", "건의처리", "건의목록", "음성레벨", "음성랭킹", "일정", "일정목록", "낚시대회",
                 "카드합성",
@@ -178,38 +178,6 @@ async def main():
         if len(groups) > 25:
             failed.append(f"/채널설정 선택지가 {len(groups)}개 (디스코드 한도 25개 초과)")
 
-    # /팀짜기 뷰에 승리 보고 버튼이 붙었는지
-    from cogs.team import (
-        CaptainPickView, MapPickView, MatchMapView, Session, TeamSplitView,
-    )
-    from utils import team_balance
-    view = TeamSplitView(bot)
-    labels = [item.label for item in view.children]
-    print(f"\n  /팀짜기 버튼: {labels}")
-    for needed in ("직접 조정", "팀장", "맵", "A팀 승리", "B팀 승리"):
-        if not any(needed in (l or "") for l in labels):
-            failed.append(f"{needed} 버튼")
-    # 디스코드 한도: 5줄까지, 한 줄에 버튼 5개까지, 드롭다운은 한 줄을 통째로 먹어요.
-    # `item.row`는 자동 배치(add_item)하면 None이라 직접 세면 틀려요. discord.py의
-    # 실제 레이아웃 엔진(to_components)을 돌려서 나온 줄을 검사해요.
-    check_layout("/팀짜기", view, failed)
-
-    # 🚨 영속 버튼 조건: timeout=None + 모든 버튼에 고정 custom_id.
-    # 하나라도 빠지면 `bot.add_view`가 거부하거나, 재시작 뒤 버튼이 죽어요.
-    if view.timeout is not None:
-        failed.append(f"/팀짜기 뷰에 타임아웃이 있어요({view.timeout}초) — 영속이 아니에요")
-    missing = [item.label for item in view.children if not getattr(item, "custom_id", None)]
-    if missing:
-        failed.append(f"custom_id가 없는 버튼: {missing}")
-    ids = [item.custom_id for item in view.children]
-    if len(set(ids)) != len(ids):
-        failed.append(f"custom_id가 겹쳐요: {ids}")
-    try:
-        bot.add_view(view)
-        print(f"  ✅ 영속 버튼 등록됨 (custom_id {len(ids)}개, 전부 고유)")
-    except Exception as exc:
-        failed.append(f"bot.add_view 실패: {type(exc).__name__}: {exc}")
-
     # ============================================================
     # 🚨🚨 상설 패널들이 **정말 봇에 등록됐는지** 본다 (2026-10-31 추가).
     #
@@ -246,39 +214,6 @@ async def main():
         else:
             print(f"  ✅ {label}: {len(want)}개 전부 등록")
 
-    # 🚨 이 View는 봇 전체에 하나만 등록돼서 모든 팀짜기 메시지가 공유해요.
-    # 그래서 편성·팀장·맵 같은 **메시지별 상태를 self에 담아두면 안 돼요.**
-    # 빈 View의 속성(discord.py 내부용)과 버튼 자체는 빼고, **우리가 담은 것만** 봐요.
-    baseline = set(vars(discord.ui.View(timeout=None)))
-    allowed = {"_bot", "_fallback_session", "_stats_retries"}
-    leaked = [
-        name for name, value in vars(view).items()
-        if name not in baseline and name not in allowed
-        and not isinstance(value, discord.ui.Item)
-    ]
-    if leaked:
-        failed.append(f"뷰에 메시지별 상태가 남아있어요(공유되면 섞여요): {leaked}")
-    else:
-        print("  ✅ 뷰가 메시지별 상태를 들고 있지 않음")
-
-    # 하위 화면들(ephemeral)은 Session을 받아요. 가짜 세션으로 레이아웃만 봐요.
-    players = [
-        team_balance.Rated(key=i, label=f"P{i}", rating=10.0, tier_index=10, agwi_score=None)
-        for i in range(1, 5)
-    ]
-    fake = Session(1, {
-        "owner_id": 1, "guild_id": None, "mode": "balanced", "diff": 0.1,
-        "source_label": "🎧 테스트",
-        "players": [{"id": p.key, "label": p.label, "rating": p.rating,
-                     "tier_index": p.tier_index} for p in players],
-        "teams": [[{"id": 1, "label": "P1", "rating": 10.0, "tier_index": 10},
-                   {"id": 2, "label": "P2", "rating": 10.0, "tier_index": 10}],
-                  [{"id": 3, "label": "P3", "rating": 10.0, "tier_index": 10},
-                   {"id": 4, "label": "P4", "rating": 10.0, "tier_index": 10}]],
-    })
-    check_layout("👑 팀장 화면", CaptainPickView(None, fake), failed)
-    check_layout("🗺️ 맵 지정 화면", MapPickView(None, fake), failed)
-    check_layout("🗺️ 보고 후 맵 화면", MatchMapView("x" * 24, 1, "요약"), failed)
     # 맵 드롭다운이 25개 한도를 넘지 않는지 (맵이 늘어나면 여기서 걸려요)
     from utils import valorant_maps
     if len(valorant_maps.MAPS) > valorant_maps.MAX_SELECT_OPTIONS:

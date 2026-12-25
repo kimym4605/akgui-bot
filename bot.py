@@ -60,7 +60,7 @@ _setup_logging()
 log = logging.getLogger("akgui")
 
 intents = discord.Intents.default()
-intents.voice_states = True  # /팀짜기 명령어가 음성채널 인원을 읽기 위해 필요해요
+intents.voice_states = True  # 음성채널 인원을 읽기 위해 필요해요
 intents.members = True  # ⚠️ 특권 인텐트예요. 자동 역할 부여(on_member_join)를 감지하려면 필요해요.
 # ⚠️ Discord 개발자 포털 > Bot 탭 > Privileged Gateway Intents 에서
 #    "SERVER MEMBERS INTENT"를 반드시 켜주세요. 안 켜면 아래에서 에러가 나요.
@@ -90,7 +90,6 @@ COG_GROUPS: dict[str, list[str]] = {
         "vp",         # /vp계산 - 목표 VP를 채우는 가장 싼 충전 조합
     ],
     "🤝 팀/내전": [
-        "team",       # /팀짜기 (+ 승리 보고 버튼 - 내전 전적이 쌓이는 유일한 경로예요)
         "scrim",      # /내전모집
         "events",     # 📅 /일정 - 약속을 잡고 참가자를 모아요 (영속 뷰 + 리마인더 루프)
         "map",        # /맵추천

@@ -139,7 +139,7 @@ class Betting(commands.Cog):
         if doc is None:
             await interaction.followup.send("이 채널에 진행 중인 베팅이 없어요.", ephemeral=True)
             return
-        # 검증·에스크로·기록은 bet_store.place_wager가 맡아요(`/팀짜기` 🎲 버튼도 같은 함수를 써요).
+        # 검증·에스크로·기록은 bet_store.place_wager가 맡아요.
         ok, message = await bet_store.place_wager(doc, interaction.user.id, team, amount)
         if not ok:
             await interaction.followup.send(message, ephemeral=True)
@@ -228,7 +228,7 @@ class Betting(commands.Cog):
         await self._settle(interaction, doc, values[0])
 
     async def _settle(self, interaction: discord.Interaction, doc: dict, winner: int):
-        # 상태 전환 + 지급은 bet_store.settle이 맡아요(`/팀짜기` 승리 버튼도 같은 함수를 써요).
+        # 상태 전환 + 지급은 bet_store.settle이 맡아요.
         result = await bet_store.settle(doc["_id"], winner, expected=STATUS_LOCKED)
         if result is None:
             await interaction.followup.send("이미 정산된 베팅이에요.", ephemeral=True)
