@@ -275,8 +275,8 @@ def _recent_matches_sync(user_id, limit: int) -> list[dict]:
     )
 
 
-def _latest_matches_sync(limit: int) -> list[dict]:
-    return list(_matches.find({}, {"stats": 0}).sort([("at", -1)]).limit(limit))
+def _latest_matches_sync(limit: int, with_stats: bool) -> list[dict]:
+    return list(_matches.find({}, None if with_stats else {"stats": 0}).sort([("at", -1)]).limit(limit))
 
 
 def win_rate(doc: dict) -> float | None:
@@ -366,9 +366,9 @@ async def recent_matches(user_id, limit: int = 5) -> list[dict]:
     return await asyncio.to_thread(_recent_matches_sync, user_id, limit)
 
 
-async def latest_matches(limit: int = 10) -> list[dict]:
-    """서버 전체의 최근 경기(누구 것이든). 경매 사이트의 '지난 경기'에 써요."""
-    return await asyncio.to_thread(_latest_matches_sync, limit)
+async def latest_matches(limit: int = 10, with_stats: bool = False) -> list[dict]:
+    """서버 전체의 최근 경기(누구 것이든). 악귀 내전 사이트가 써요."""
+    return await asyncio.to_thread(_latest_matches_sync, limit, with_stats)
 
 
 async def find_by_note(note: str) -> dict | None:

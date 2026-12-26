@@ -69,7 +69,14 @@ class Store:
     async def top(self, limit=10):
         return [{"userId": "1", "wins": 7, "losses": 3}, {"userId": "500", "wins": 6, "losses": 0}]
 
-    async def latest_matches(self, limit):
+    async def latest_matches(self, limit, with_stats=False):
+        if with_stats:
+            line = {"userId": "1", "name": "일번", "tag": "KR1", "team": "red", "agent": "Jett", "kills": 19, "damageTaken": 5}
+            return [{"_id": "g2", "at": "2026-12-02", "season": "S1", "map": "펄", "winners": ["1"], "losers": ["500"],
+                     "note": "경매 사이트 · room:7", "reportedBy": "50", "guildId": "9",
+                     "stats": {"matchId": "x", "startedAt": 5, "roundsPlayed": 20, "rounds": {"red": 13, "blue": 7},
+                               "wonTeam": "red", "players": [line, {**line, "userId": None, "name": "손님"}]}},
+                    {"_id": "g1", "at": "2026-12-01", "season": "S1", "map": None, "winners": ["2"], "losers": ["3"], "note": "옛 경기"}]
         return [{"map": None, "at": "2026-12-01", "winners": ["1"], "losers": ["500"], "note": "경매 사이트 · room:7"},
                 {"map": "펄", "at": "2026-10-31", "winners": ["1"], "losers": ["2"], "note": "/팀짜기 · 통화방"}]
 
@@ -102,7 +109,7 @@ async def main():
             r = await c.request(method, path, json=body, headers={"Authorization": f"Bearer {token}"})
             return r.status, await r.json()
 
-        for method, path in (("GET", "/api/scrim/player/1"), ("GET", "/api/scrim/board"), ("POST", "/api/scrim/result")):
+        for method, path in (("GET", "/api/scrim/player/1"), ("GET", "/api/scrim/board"), ("GET", "/api/scrim/games"), ("POST", "/api/scrim/result")):
             check(f"토큰이 틀리면 거절: {path}", (await call(method, path, {} if method == "POST" else None, "x"))[0] == 401)
 
         code, p = await call("GET", "/api/scrim/player/1")
@@ -119,6 +126,14 @@ async def main():
         check("지난 경기의 나간 사람은 이름 없이", b["games"][0]["losers"][0] == {"id": None, "name": "나간 멤버", "avatar": None})
 
         check("경매 사이트에서 온 경기만 그 경매 번호를 알려줘요", [g["key"] for g in b["games"]] == ["room:7", None], b["games"])
+
+        _, g = await call("GET", "/api/scrim/games")
+        check("경기 원본: 새것부터, 점수·킬·경매 번호", [x["id"] for x in g["games"]] == ["g2", "g1"] and g["games"][0]["key"] == "room:7"
+              and g["games"][0]["stats"]["rounds"] == {"red": 13, "blue": 7} and g["games"][0]["stats"]["players"][0]["kills"] == 19, g)
+        check("경기 원본: 기록이 안 붙은 경기", g["games"][1]["stats"] is None and g["games"][1]["key"] is None and g["season"] == "S1")
+        check("경기 원본: 나간 사람은 이름표가 없어요", set(g["people"]) == {"1", "2", "3"} and g["people"]["1"]["name"] == "멤버1", g["people"])
+        check("경기 원본: 라이엇 태그·보고한 사람은 안 내줘요", not {"tag", "damageTaken"} & set(g["games"][0]["stats"]["players"][0])
+              and not {"reportedBy", "note", "guildId"} & set(g["games"][0]), g["games"][0])
 
         good = {"key": "room:1", "winners": ["1", "2"], "losers": ["3", "4"], "map": "펄", "by": "50"}
         both = await asyncio.gather(*[call("POST", "/api/scrim/result", good) for _ in range(4)])

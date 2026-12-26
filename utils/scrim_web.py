@@ -4,6 +4,7 @@
 
   - `GET  /api/scrim/player/{디스코드 ID}` → 통산·시즌 승패, KDA, 맵별 승패, 최근 경기
   - `GET  /api/scrim/board` → 승수 순위와 지난 경기
+  - `GET  /api/scrim/games` → 경기 원본 전부와 참가자 이름. 순위·선수 화면·명예의 전당은 **사이트가** 계산해요
   - `POST /api/scrim/result` → `{"key", "winners": [ID], "losers": [ID], "map", "by"}` 한 경기를 기록
 
 🚨 `PROFILE_TOKEN`을 아는 쪽(경매 사이트)만 쓸 수 있어요(`profile_web._allowed`).
@@ -27,6 +28,8 @@ NOTE = "경매 사이트 · "
 RETRY_SECONDS = 240
 MAX_SIDE = 10          # 한쪽 최대 인원
 BOARD_SIZE = 50
+MAX_GAMES = 1000
+STAT_KEYS = ("userId", "name", "team", "agent", "kills", "deaths", "assists", "score", "headshots", "shots", "damage")
 _LOCK = asyncio.Lock()
 _tasks: set[asyncio.Task] = set()   # 참조를 들고 있어야 중간에 안 치워져요
 
@@ -76,14 +79,41 @@ async def board(store, find_member) -> dict:
         who = await person(doc["userId"])
         if who:
             rows.append({**who, **_wl(doc)})
-    games = []
+    past = []
     for doc in matches:
         sides = [[await person(u) or {"id": None, "name": "나간 멤버", "avatar": None} for u in doc.get(k, [])]
                  for k in ("winners", "losers")]
-        note = doc.get("note") or ""
-        games.append({"map": doc.get("map"), "at": doc.get("at"), "winners": sides[0], "losers": sides[1],
-                      "key": note[len(NOTE):] if note.startswith(NOTE) else None})   # 사이트가 그날 경매로 잇는 데 써요
-    return {"rows": rows, "games": games}
+        past.append({"map": doc.get("map"), "at": doc.get("at"), "winners": sides[0], "losers": sides[1],
+                      "key": _key(doc)})   # 사이트가 그날 경매로 잇는 데 써요
+    return {"rows": rows, "games": past}
+
+
+def _key(doc: dict) -> str | None:
+    """사이트에서 기록한 경기면 그 방 번호와 몇 번째 경기인지(`방:1`)."""
+    note = doc.get("note") or ""
+    return note[len(NOTE):] if note.startswith(NOTE) else None
+
+
+async def games(store, find_member) -> dict:
+    """경기 원본(새것부터)과 지금 서버에 있는 참가자. 나간 사람은 `people`에 없어요."""
+    docs = await store.latest_matches(MAX_GAMES, with_stats=True)
+    rows, uids = [], set()
+    for doc in docs:
+        stats = doc.get("stats")
+        lines = [{k: p.get(k) for k in STAT_KEYS} for p in (stats or {}).get("players") or []]
+        uids.update(doc.get("winners", []), doc.get("losers", []), (p["userId"] for p in lines if p["userId"]))
+        rows.append({"id": str(doc["_id"]), "at": doc.get("at"), "season": doc.get("season"), "map": doc.get("map"),
+                     "key": _key(doc), "winners": doc.get("winners", []), "losers": doc.get("losers", []),
+                     "stats": {"startedAt": stats.get("startedAt"), "roundsPlayed": stats.get("roundsPlayed"),
+                               "rounds": stats.get("rounds"), "wonTeam": stats.get("wonTeam"), "players": lines}
+                     if lines else None})
+    people = {}
+    for uid in uids:
+        member = await find_member(int(uid))
+        if member is not None:
+            people[uid] = {"name": member.display_name[:32],
+                           "avatar": str(member.display_avatar.replace(size=128, static_format="webp"))}
+    return {"season": store.current_season(), "people": people, "games": rows}
 
 
 def _ids(value) -> list[int] | None:
@@ -141,6 +171,9 @@ def add_routes(app: web.Application, find_member, session, store=None, fetcher=N
     async def get_board(request):
         return reply(await board(store, find_member))
 
+    async def get_games(request):
+        return reply(await games(store, find_member))
+
     async def post_result(request):
         try:
             body = await request.json()
@@ -177,4 +210,5 @@ def add_routes(app: web.Application, find_member, session, store=None, fetcher=N
 
     app.router.add_get(r"/api/scrim/player/{uid:\d{1,20}}", guarded(get_player))
     app.router.add_get("/api/scrim/board", guarded(get_board))
+    app.router.add_get("/api/scrim/games", guarded(get_games))
     app.router.add_post("/api/scrim/result", guarded(post_result))
