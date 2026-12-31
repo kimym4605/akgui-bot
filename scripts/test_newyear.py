@@ -199,6 +199,48 @@ async def test_goal():
     check("1/8부터는 안 보냄", await ny.due_goals(ny.REMIND_UNTIL) == [])
 
 
+async def test_notice():
+    print("\n[8] 10시 공지")
+    clean()
+    posted, broken = [], {"send": False, "art": False}
+
+    class Channel:
+        async def send(self, text, **kw):
+            if broken["send"]:
+                raise RuntimeError("디스코드 오류")
+            posted.append((text, kw))
+            return types.SimpleNamespace(id=1)
+
+        async def fetch_message(self, mid):
+            if broken["art"]:
+                raise RuntimeError("없음")
+
+            async def to_file():
+                return "그림"
+            return types.SimpleNamespace(attachments=[types.SimpleNamespace(to_file=to_file)])
+    fake = types.SimpleNamespace(bot=types.SimpleNamespace(get_channel=lambda cid: Channel()))
+    run = lambda when: cog_mod.NewYear.notice_once(fake, when)  # noqa: E731
+    await run(ny.NOTICE_FROM - timedelta(seconds=1))
+    check("10시 전에는 안 올림", not posted)
+    await run(ny.NOTICE_UNTIL)
+    check("밤 9시가 지나면 안 올림", not posted)
+    broken["send"] = True
+    try:
+        await run(ny.NOTICE_FROM)
+    except RuntimeError:
+        pass
+    broken["send"] = False
+    results = await asyncio.gather(*(run(ny.NOTICE_FROM) for _ in range(5)))
+    check("실패하면 다시 해서 올림, 여러 번 불려도 한 번만", len(posted) == 1 and sum(results) == 1)
+    text, kw = posted[0]
+    check("@everyone 없음", "@everyone" not in text and kw["allowed_mentions"].everyone is False)
+    check("그림이 붙고 2000자 안", kw["file"] == "그림" and len(text) < 2000)
+    clean()
+    broken["art"] = True
+    await run(ny.NOTICE_FROM)
+    check("그림이 없어도 글은 올림", len(posted) == 2 and "file" not in posted[1][1])
+
+
 async def test_art():
     print("\n[7] 그림")
     panel = await newyear_art.panel_card()
@@ -217,6 +259,7 @@ async def main():
         await test_screen()
         await test_goal()
         await test_art()
+        await test_notice()
     finally:
         clean()
     print("\n" + ("❌ 실패: " + ", ".join(failed) if failed else "✅ 전부 통과"))

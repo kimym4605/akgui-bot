@@ -29,6 +29,9 @@ START = datetime(2027, 1, 1, tzinfo=KST)
 END = datetime(2027, 1, 4, tzinfo=KST)              # 1/3(일) 밤 12시까지
 REMIND_FROM = datetime(2027, 12, 31, tzinfo=KST)
 REMIND_UNTIL = datetime(2028, 1, 8, tzinfo=KST)     # DM이 실패하면 이때까지 날마다 다시
+NOTICE_FROM = datetime(2027, 1, 1, 10, tzinfo=KST)  # 📢 공지사항 글 예약 (사용자: "10시 이후에 올려줘")
+NOTICE_UNTIL = datetime(2027, 1, 1, 21, tzinfo=KST)
+NOTICE_ID = "notice:2027-01-01"
 COIN_NOTE = "새해복주머니:2027"
 GOAL_MAX = 100
 
@@ -150,6 +153,33 @@ def _set_goal_sync(uid, goal: str) -> bool:
 async def set_goal(uid, goal: str) -> bool:
     """목표를 적거나 고쳐요. 복주머니를 안 연 사람이면 False."""
     return await asyncio.to_thread(_set_goal_sync, uid, goal)
+
+
+# ── 1/1 오전 10시 공지 (딱 한 번) ─────────────────────────────────────
+def notice_due(now: datetime) -> bool:
+    """10시~21시. 10시에 봇이 재시작 중이었어도 그날 안에는 올라가고, 밤늦게는 안 올라가요."""
+    return NOTICE_FROM <= now < NOTICE_UNTIL
+
+
+def _claim_notice_sync() -> bool:
+    try:
+        _col.insert_one({"_id": NOTICE_ID, "at": datetime.now(timezone.utc)})
+        return True
+    except DuplicateKeyError:
+        return False
+
+
+async def claim_notice() -> bool:
+    """이번에 올릴 차례면 True. 이미 올렸으면(재시작 포함) False."""
+    return await asyncio.to_thread(_claim_notice_sync)
+
+
+def _release_notice_sync() -> None:
+    _col.delete_one({"_id": NOTICE_ID})
+
+
+async def release_notice() -> None:
+    await asyncio.to_thread(_release_notice_sync)
 
 
 # ── 12/31 목표 돌려주기 ──────────────────────────────────────────────

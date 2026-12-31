@@ -29,6 +29,9 @@ log = logging.getLogger(__name__)
 COLOR = 0xD63A3A
 # 🔮｜새해-운세 (2027-01-01 생성). 바꾸려면 Fly secret으로.
 CARD_CHANNEL_ID = int(os.getenv("NEWYEAR_CARD_CHANNEL_ID") or 1588248887859089449)
+NOTICE_CHANNEL_ID = 1493406455309668462      # 📢｜공지사항
+PANEL_CHANNEL_ID = 1588248440020799588       # 🧧｜새해-복주머니
+BANNER_MESSAGE_ID = 1588248449286144184      # 그 방의 한복 그림 글 — 공지에 같은 그림을 붙여요
 NO_PING = discord.AllowedMentions.none()
 SORRY = "앗, 복주머니를 여는 중에 문제가 생겼어요. 잠시 뒤 다시 눌러 주세요. 세뱃돈은 사라지지 않아요."
 
@@ -52,6 +55,18 @@ def panel_embed(has_art: bool) -> discord.Embed:
     if has_art:
         e.set_image(url="attachment://newyear.png")
     return e
+
+
+def notice_text() -> str:
+    return (
+        "# 🌅 새해 복 많이 받으세요!\n"
+        "2027년 새해를 맞아 **새해 복주머니**를 준비했어요 🧧\n\n"
+        f"<#{PANEL_CHANNEL_ID}> 에서 버튼을 누르면 복주머니가 열려요.\n"
+        f"🪙 **세뱃돈** {min(ny.COINS)}~{max(ny.COINS)} 악귀코인\n"
+        f"🔮 **올해의 운세** — 카드는 <#{CARD_CHANNEL_ID}> 에 올라가요. 서로 비교해 보세요!\n"
+        "🎯 **새해 목표**를 적어 두면 12월 31일에 봇이 DM으로 다시 보여 줘요\n\n"
+        "한 사람당 한 번, **1월 3일(일) 밤 11시 59분까지** 열 수 있어요.\n"
+        "서버 배너도 한복 입은 악귀들로 바뀌었어요 👑 올해도 즐겁게 놀아요!")
 
 
 def fortune_text(doc: dict) -> str:
@@ -179,9 +194,51 @@ class NewYear(commands.Cog):
     async def cog_load(self):
         self.bot.add_dynamic_items(OpenButton, GoalButton)
         self.remind_loop.start()
+        self._notice_tries = 0
+        if datetime.now(ny.KST) < ny.NOTICE_UNTIL:
+            self.notice_loop.start()
 
     async def cog_unload(self):
         self.remind_loop.cancel()
+        self.notice_loop.cancel()
+
+    # -------------------------- 📢 1/1 오전 10시 공지 (한 번) --------------------------
+    async def notice_once(self, now: datetime) -> bool:
+        """올릴 때가 됐고 아직 안 올렸으면 올려요. @everyone 없이."""
+        if not ny.notice_due(now) or not await ny.claim_notice():
+            return False
+        try:
+            channel = self.bot.get_channel(NOTICE_CHANNEL_ID) or await self.bot.fetch_channel(NOTICE_CHANNEL_ID)
+            extra = {}
+            try:
+                room = self.bot.get_channel(PANEL_CHANNEL_ID) or await self.bot.fetch_channel(PANEL_CHANNEL_ID)
+                extra["file"] = await (await room.fetch_message(BANNER_MESSAGE_ID)).attachments[0].to_file()
+            except Exception as error:  # noqa: BLE001 — 그림이 없어도 글은 올려요
+                log.warning("🧧 새해 공지에 붙일 그림을 못 가져왔어요: %s", error)
+            message = await channel.send(notice_text(), allowed_mentions=NO_PING, **extra)
+        except Exception:
+            await ny.release_notice()                  # 다음 번에 다시 해 봐요
+            raise
+        log.info("🧧 새해 공지를 올렸어요: %s", message.id)
+        return True
+
+    @tasks.loop(minutes=1)
+    async def notice_loop(self):
+        now = datetime.now(ny.KST)
+        if now >= ny.NOTICE_UNTIL or self._notice_tries >= 5:
+            self.notice_loop.stop()
+            return
+        try:
+            if ny.notice_due(now):
+                await self.notice_once(now)
+                self.notice_loop.stop()                # 올렸거나 이미 올라가 있어요
+        except Exception:  # noqa: BLE001
+            self._notice_tries += 1
+            log.warning("🧧 새해 공지 올리기 실패 (%d번째)", self._notice_tries, exc_info=True)
+
+    @notice_loop.before_loop
+    async def before_notice(self):
+        await self.bot.wait_until_ready()
 
     async def panel(self, interaction: discord.Interaction):
         """`/패널 종류:newyear` — 이 채널에 복주머니 패널을 올려요."""
