@@ -59,6 +59,7 @@ def panel_embed(has_art: bool) -> discord.Embed:
 
 def notice_text() -> str:
     return (
+        "@everyone\n"
         "# 🌅 새해 복 많이 받으세요!\n"
         "2027년 새해를 맞아 **새해 복주머니**를 준비했어요 🧧\n\n"
         f"<#{PANEL_CHANNEL_ID}> 에서 버튼을 누르면 복주머니가 열려요.\n"
@@ -204,7 +205,7 @@ class NewYear(commands.Cog):
 
     # -------------------------- 📢 1/1 오전 10시 공지 (한 번) --------------------------
     async def notice_once(self, now: datetime) -> bool:
-        """올릴 때가 됐고 아직 안 올렸으면 올려요. @everyone 없이."""
+        """올릴 때가 됐고 아직 안 올렸으면 올려요. @everyone 알림이 울려요(사용자 결정)."""
         if not ny.notice_due(now) or not await ny.claim_notice():
             return False
         try:
@@ -215,7 +216,8 @@ class NewYear(commands.Cog):
                 extra["file"] = await (await room.fetch_message(BANNER_MESSAGE_ID)).attachments[0].to_file()
             except Exception as error:  # noqa: BLE001 — 그림이 없어도 글은 올려요
                 log.warning("🧧 새해 공지에 붙일 그림을 못 가져왔어요: %s", error)
-            message = await channel.send(notice_text(), allowed_mentions=NO_PING, **extra)
+            message = await channel.send(
+                notice_text(), allowed_mentions=discord.AllowedMentions(everyone=True, users=False, roles=False), **extra)
         except Exception:
             await ny.release_notice()                  # 다음 번에 다시 해 봐요
             raise

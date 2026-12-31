@@ -233,7 +233,8 @@ async def test_notice():
     results = await asyncio.gather(*(run(ny.NOTICE_FROM) for _ in range(5)))
     check("실패하면 다시 해서 올림, 여러 번 불려도 한 번만", len(posted) == 1 and sum(results) == 1)
     text, kw = posted[0]
-    check("@everyone 없음", "@everyone" not in text and kw["allowed_mentions"].everyone is False)
+    check("@everyone 알림이 울림", text.startswith("@everyone") and kw["allowed_mentions"].everyone is True
+          and not kw.get("silent"))
     check("그림이 붙고 2000자 안", kw["file"] == "그림" and len(text) < 2000)
     clean()
     broken["art"] = True
