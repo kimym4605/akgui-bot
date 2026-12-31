@@ -47,6 +47,7 @@ PANELS: dict[str, Panel] = {
     "party_casual": Panel("🎯 일반전 파티 구인", "cogs.party"),   # 같은 cog, 일반전이 미리 골라진 판
     "meetup": Panel("🎿 정모 참가 신청 (운영진)", "cogs.meetup"),
     "sleep": Panel("🌙 잠든 사람 알리기 (숙면방으로)", "cogs.sleep_room"),
+    "newyear": Panel("🧧 새해 복주머니 (2027/1/1~1/3)", "cogs.newyear"),
     # 📰 패치노트는 게임마다 채널이 따로라 패널도 따로예요(같은 cog, 키 뒤쪽이 게임 키).
     "patch_val": Panel("🔫 발로 패치노트 (이 채널에 자동 게시)", "cogs.patch_notes"),
     "patch_lol": Panel("⚔️ 롤 패치노트 (이 채널에 자동 게시)", "cogs.patch_notes"),
