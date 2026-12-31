@@ -86,6 +86,7 @@ from utils.card_store import (
     PITY_DRAWS,
     PULL_PRICE,
 )
+from utils.card_unique import UNIQUE_BY_KEY, UNIQUE_CARDS, UNIQUE_GRADE
 from utils.channel_check import get_allowed_channel_id, restrict_to_channel
 from utils.staff_check import normalize_role_name
 from utils.custom_emoji import akg_icon
@@ -93,6 +94,11 @@ from utils.custom_emoji import akg_icon
 log = logging.getLogger(__name__)
 
 COIN_LOG_NOTE = "카드뽑기"
+
+# 📖 도감에서만 💠 유일 카드를 같이 보여줘요. 뽑기·합성·확률은 원래 표(CARDS·GRADE_ORDER)를 써요.
+DEX_ORDER = [UNIQUE_GRADE, *GRADE_ORDER]
+DEX_CARDS = {UNIQUE_GRADE: UNIQUE_CARDS, **CARDS}
+DEX_BY_KEY = {**BY_KEY, **{k: (UNIQUE_GRADE, c["name"]) for k, c in UNIQUE_BY_KEY.items()}}
 
 # ============================================================
 # 🟡 레전드 홍보 (2026-10-27 사용자 지시)
@@ -769,12 +775,13 @@ def _overview_embed(summary: dict, since_legend: int, counts: dict) -> discord.E
         description=f"**{summary['owned']}/{summary['total']}종** 보유 · 총 {summary['cards']}장",
         color=0xFFC850,
     )
-    for grade in GRADE_ORDER:
+    for grade in DEX_ORDER:
         g = summary["per_grade"][grade]
         # 진행바 10칸. 숫자만 있으면 등급 간 비교가 안 와닿아요.
         filled = round(g["owned"] / g["total"] * 10) if g["total"] else 0
         bar = "█" * filled + "░" * (10 - filled)
-        note = " · 중복 쌓임" if grade in card_store.DUPE_OK else " · 중복 없음"
+        note = (" · 특별한 날에만 받아요" if grade == UNIQUE_GRADE
+                else " · 중복 쌓임" if grade in card_store.DUPE_OK else " · 중복 없음")
         embed.add_field(
             name=f"{GRADE_EMOJI[grade]} {grade} — {g['owned']}/{g['total']}",
             value=f"`{bar}`{note}",
@@ -852,20 +859,20 @@ class CollectionView(discord.ui.View):
     # ---- 화면 구성 ----
     def _build_overview(self):
         self.clear_items()
-        for grade in GRADE_ORDER:
+        for grade in DEX_ORDER:
             g = self.summary["per_grade"][grade]
             self.add_item(GradeButton(grade, g["owned"], g["total"]))
 
     def _build_grade(self, grade: str):
         self.clear_items()
         self.add_item(BackButton())
-        if any(self.counts.get(c["key"]) for c in CARDS[grade]):
-            self.add_item(CardSelect(grade, CARDS[grade], self.counts))
+        if any(self.counts.get(c["key"]) for c in DEX_CARDS[grade]):
+            self.add_item(CardSelect(grade, DEX_CARDS[grade], self.counts))
 
     def _build_card(self, key: str):
         """카드 하나를 크게 본 화면. 등급 화면과 같아요.
         (🎪팔기 버튼은 2026-12-14 거래 기능과 함께 없앴어요 — 두 달간 거래 1건)"""
-        grade, _name = BY_KEY[key]
+        grade, _name = DEX_BY_KEY[key]
         self._build_grade(grade)
 
     # ---- 화면 전환 ----
@@ -890,13 +897,14 @@ class CollectionView(discord.ui.View):
     async def show_card(self, interaction: discord.Interaction, key: str):
         await interaction.response.defer()
         self._build_card(key)
-        grade, name = BY_KEY[key]
+        grade, name = DEX_BY_KEY[key]
         path = card_render.card_file_path(key)
         have = self.counts.get(key, 0)
 
         embed = discord.Embed(
             title=f"{GRADE_EMOJI[grade]} {name}",
-            description=f"**{grade}**" + (f" · {have}장 보유" if have > 1 else ""),
+            description=f"**{grade}**" + (f" · {have}장 보유" if have > 1 else "")
+            + (f" · {UNIQUE_BY_KEY[key]['how']}" if key in UNIQUE_BY_KEY else ""),
             color=GRADE_COLOR[grade],
         )
         files = []
@@ -916,15 +924,26 @@ async def _grade_payload(grade: str, counts: dict, summary: dict):
         title=f"{GRADE_EMOJI[grade]} {grade} — {g['owned']}/{g['total']}",
         color=GRADE_COLOR[grade],
     )
-    png = await card_render.render_grid(grade, CARDS[grade], counts)
+    # 💠 유일이 한 장뿐인 동안은 작은 칸 하나짜리 그림 대신 카드를 바로 크게 보여줘요.
+    if grade == UNIQUE_GRADE and len(UNIQUE_CARDS) == 1 and counts.get(UNIQUE_CARDS[0]["key"]):
+        card = UNIQUE_CARDS[0]
+        path = card_render.card_file_path(card["key"])
+        if path is not None:
+            embed.description = f"**{card['name']}** · {card['how']}"
+            embed.set_image(url=f"attachment://{card['key']}.webp")
+            embed.set_footer(text="💠 유일 카드는 뽑기로는 안 나와요")
+            return embed, discord.File(path, filename=f"{card['key']}.webp")
+    png = await card_render.render_grid(grade, DEX_CARDS[grade], counts)
     if png is not None:
         embed.set_image(url=f"attachment://dex_{grade}.png")
-        embed.set_footer(text="🔒 ? 는 아직 없는 카드예요 · 아래에서 골라 크게 볼 수 있어요")
+        embed.set_footer(text=("🔒 ? 는 아직 없는 카드예요 · 유일 카드는 뽑기로는 안 나와요"
+                               if grade == UNIQUE_GRADE else
+                               "🔒 ? 는 아직 없는 카드예요 · 아래에서 골라 크게 볼 수 있어요"))
         return embed, discord.File(io.BytesIO(png), filename=f"dex_{grade}.png")
 
     # Pillow가 없거나 렌더가 실패한 경우 - 기능이 통째로 죽는 것보단 글자가 나아요.
     rows = []
-    for card in CARDS[grade]:
+    for card in DEX_CARDS[grade]:
         n = counts.get(card["key"], 0)
         if not n:
             rows.append(f"🔒 ||{card['name']}||")
@@ -1042,7 +1061,7 @@ class CardGacha(commands.Cog):
     @restrict_to_channel("card_dex", "CARD_DEX_CHANNEL_ID", fallback_group="card")
     @app_commands.describe(등급="바로 이 등급을 펼쳐요 (안 고르면 전체 진행도부터)")
     @app_commands.choices(등급=[
-        app_commands.Choice(name=f"{GRADE_EMOJI[g]} {g}", value=g) for g in GRADE_ORDER
+        app_commands.Choice(name=f"{GRADE_EMOJI[g]} {g}", value=g) for g in DEX_ORDER
     ])
     async def collection(
         self, interaction: discord.Interaction, 등급: app_commands.Choice[str] | None = None

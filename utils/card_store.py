@@ -72,6 +72,7 @@ import random
 from pymongo.errors import DuplicateKeyError
 
 from utils.card_data import BY_KEY, CARDS, TOTAL
+from utils.card_unique import UNIQUE_CARDS, UNIQUE_GRADE
 from utils.pokemon_store import _db
 
 log = logging.getLogger(__name__)
@@ -138,7 +139,7 @@ DUPE_OK = frozenset({"일반", "레어"})
 
 GRADE_ORDER = ["레전드", "에픽", "레어", "일반"]   # 보여줄 때 높은 등급부터
 
-GRADE_EMOJI = {"일반": "⚪", "레어": "🔵", "에픽": "🟣", "레전드": "🟡"}
+GRADE_EMOJI = {"일반": "⚪", "레어": "🔵", "에픽": "🟣", "레전드": "🟡", UNIQUE_GRADE: "💠"}
 
 # 등급 색 (2026-10-17 사용자 지정): 일반 하양 · 레어 파랑 · 에픽 보라 · 레전드 황금.
 #
@@ -149,6 +150,7 @@ GRADE_EMOJI = {"일반": "⚪", "레어": "🔵", "에픽": "🟣", "레전드":
 # ⚠️ 어두운 배경(BG_TOP/BG_BOTTOM) 위에 올라가는 색이라 전부 밝은 쪽이어야 해요.
 #    어두운 색을 넣으면 테두리도 이름도 안 보여요(테마에서 이미 한 번 겪었어요).
 GRADE_COLOR = {
+    UNIQUE_GRADE: 0x2DD4BF,   # 청록 (💠 직접 지급만 하는 카드 - utils/card_unique.py)
     "일반":   0xFFFFFF,   # 하양
     "레어":   0x3B82F6,   # 파랑
     "에픽":   0xA855F7,   # 보라
@@ -396,6 +398,11 @@ def summarize(counts: dict[str, int]) -> dict:
         keys = _ALL_KEYS_BY_GRADE.get(grade, [])
         owned = [k for k in keys if counts.get(k)]
         per_grade[grade] = {"owned": len(owned), "total": len(keys)}
+    # 💠 유일은 뽑을 수 없는 카드라 아래 owned/total(뽑기 도감 진행도)에는 안 섞어요.
+    per_grade[UNIQUE_GRADE] = {
+        "owned": sum(1 for c in UNIQUE_CARDS if counts.get(c["key"])),
+        "total": len(UNIQUE_CARDS),
+    }
     return {
         "per_grade": per_grade,
         "owned": sum(1 for k in BY_KEY if counts.get(k)),

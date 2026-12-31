@@ -288,7 +288,10 @@ missing = [c["file"] for cards in CARDS.values() for c in cards
            if not (img_dir / c["file"]).is_file()]
 check(f"{TOTAL}장 전부 이미지 존재", not missing, f"없음: {missing[:5]}")
 
-webps = list(img_dir.glob("*.webp"))
+# 💠 유일 카드 그림은 표가 따로예요(utils/card_unique.py) - test_card_unique.py가 봐요.
+from utils.card_unique import UNIQUE_BY_KEY  # noqa: E402
+
+webps = [f for f in img_dir.glob("*.webp") if f.stem not in UNIQUE_BY_KEY]
 check("남는 유령 이미지가 없다", len(webps) == TOTAL, f"파일 {len(webps)}개 vs 레지스트리 {TOTAL}장")
 
 big = [p.name for p in webps if p.stat().st_size > 400_000]
@@ -376,7 +379,7 @@ if card_render.PILLOW_AVAILABLE:
 
     # 썸네일이 83장 전부 있어야 도감이 빨라요. 하나라도 빠지면 그 칸만 768px 원본을
     # 열어 줄이는데, 30장이면 그 차이가 초 단위로 벌어져요.
-    thumbs = list(card_render.THUMB_DIR.glob("*.webp"))
+    thumbs = [f for f in card_render.THUMB_DIR.glob("*.webp") if f.stem not in UNIQUE_BY_KEY]
     check(f"썸네일 {TOTAL}장 전부 존재", len(thumbs) == TOTAL,
           f"{len(thumbs)}개 (없으면 scripts/build_card_assets.py 재실행)")
     if thumbs:

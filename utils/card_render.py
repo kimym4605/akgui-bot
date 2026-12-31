@@ -270,6 +270,8 @@ def _load_thumb(key: str):
 
 def _grid_columns(n: int) -> int:
     """칸 수에 맞는 열 수. 13장(레전드)을 6열로 두면 마지막 줄이 1칸만 남아 허전해요."""
+    if n < 5:
+        return max(2, n)     # 💠 유일처럼 몇 장뿐인 등급은 빈칸을 안 남겨요
     return 5 if n <= 15 else 6
 
 
