@@ -23,6 +23,14 @@
   같은 채널에 여러 게임 패널을 박으면 그 채널에 같이 올라가요. 채널을 못 찾는 게임은 읽지도 않아요.
 - 🚨 새 슬래시 명령어 없음(전역 100개 한도, 지금 92개). 패널은 `/패널`, 버튼은 DynamicItem이라 재시작해도 살아요.
 - 알림 역할은 `mentionable=False`라 봇에 "모든 역할 멘션" 권한이 있어야 울려요(발로들과 같아요).
+
+## 🩺 확인이 멈추면 알려요 (2026-12-31)
+
+새 패치가 없는 2주 동안 아무 로그도 없어서 사용자가 "안 되는 것 같다"고 했어요. 조용한 게 정상인지 고장인지
+구분이 안 됐던 거예요. 그래서 `watch_loop`가 게임마다 **마지막으로 끝까지 잘 확인한 시각**(`_ok_at`)을 봐요.
+- 다 괜찮으면 하루 한 번 `📰 패치노트 확인 정상` 로그.
+- `STALE_HOURS`시간 넘게 못 하면 서버 주인에게 DM(고쳐질 때까지 한 번만). 사이트를 못 읽음 · 목록 모양이 바뀜 ·
+  글 올리기 실패 · 확인 루프가 멈춤을 다 잡아요. 멈춘 루프는 스스로 못 알리니까 **따로 도는 루프**예요.
 """
 from __future__ import annotations
 
@@ -33,7 +41,7 @@ import logging
 import discord
 from discord.ext import commands, tasks
 
-from utils import duo_stats, patch_note_store, settings_store
+from utils import duo_stats, ops_alert, patch_note_store, settings_store
 from utils import patch_notes as pn
 from utils.balodle_data import AGENTS
 from utils.interaction_ack import ack
@@ -42,6 +50,8 @@ log = logging.getLogger("akgui")
 
 CHECK_MINUTES = 15
 FRESH_DAYS = 3                 # 발표된 지 이만큼 안 된 글만 (켜자마자 옛 패치노트가 쏟아지지 않게)
+WATCH_MINUTES = 10             # 🩺 확인이 잘 되고 있는지 보는 간격
+STALE_HOURS = 3                # 이만큼 제대로 확인하지 못하면 서버 주인에게 DM
 MAX_PER_GAME = 2               # 한 번 확인에 게임마다 최대 (사이트가 한꺼번에 여러 개 올려도 도배 안 되게)
 KEY_PANEL = "patch:panel:{}"   # 게임 키 → {channel, message}
 KEY_ROLE = "patch:role:{}"     # 게임 키 → 역할 ID
@@ -178,12 +188,22 @@ class PatchNotes(commands.Cog):
         self._lock = asyncio.Lock()
         self._warned: set[str] = set()     # "패치노트를 못 찾았어요" 경고는 게임마다 한 번만
         self._tasks: set[asyncio.Task] = set()
+        self._reset_watch()
+
+    def _reset_watch(self) -> None:
+        self._started = datetime.datetime.now(datetime.timezone.utc)
+        self._ok_at: dict[str, datetime.datetime] = {}   # 게임 → 마지막으로 끝까지 잘 확인한 시각
+        self._problem: dict[str, str] = {}               # 게임 → 마지막 확인이 안 된 까닭
+        self._alerted: set[str] = set()                  # DM을 보낸 게임(다시 되면 빠져요)
+        self._logged_day: datetime.date | None = None    # '확인 정상' 로그를 남긴 날(KST)
 
     async def cog_load(self):
         self.check_loop.start()
+        self.watch_loop.start()
 
     async def cog_unload(self):
         self.check_loop.cancel()
+        self.watch_loop.cancel()
 
     # -------------------------- 채널·역할 --------------------------
     def channel(self, game_key: str) -> discord.TextChannel | None:
@@ -226,6 +246,7 @@ class PatchNotes(commands.Cog):
         if not channels:
             return []
         posted: list[str] = []
+        problem: dict[str, str] = {}
         async with self._lock:
             now = datetime.datetime.now(datetime.timezone.utc)
             fresh_after = now - datetime.timedelta(days=FRESH_DAYS)
@@ -235,8 +256,10 @@ class PatchNotes(commands.Cog):
                     game = pn.GAMES[key]
                     articles = await pn.fetch_list(session, key)
                     if articles is None:
+                        problem[key] = "공식 사이트를 못 읽었어요"
                         continue                          # 못 읽었어요(로그는 fetch_page가 남겨요). 다음에 다시.
                     if not articles:
+                        problem[key] = "사이트는 열리는데 패치노트를 못 찾았어요 (사이트 모양이 바뀌었을 수 있어요)"
                         if key not in self._warned:
                             log.warning("📰 %s 목록에서 패치노트를 못 찾았어요 — 사이트 모양이 바뀌었는지 확인하세요 (%s)",
                                         game.short, game.list_url)
@@ -258,8 +281,51 @@ class PatchNotes(commands.Cog):
                         posted.append(article.title)
                     except Exception:  # noqa: BLE001
                         log.warning("📰 패치노트를 올리지 못했어요 — 다음 확인 때 다시 해요 (%s)", article.url, exc_info=True)
+                        problem[article.game] = "새 패치노트를 채널에 올리지 못했어요"
                         await patch_note_store.release(article.url)
+            # 여기까지 와야 '확인했다'로 쳐요 — 도중에 멈추거나 오류가 나면 시각이 안 바뀌어서 watch()가 알아채요.
+            done_at = datetime.datetime.now(datetime.timezone.utc)
+            for key in channels:
+                if key in problem:
+                    self._problem[key] = problem[key]
+                else:
+                    self._ok_at[key] = done_at
+                    self._problem.pop(key, None)
         return posted
+
+    # -------------------------- 🩺 확인이 잘 되고 있나 --------------------------
+    async def watch(self, now: datetime.datetime) -> None:
+        """잘 되면 하루 한 번 로그, `STALE_HOURS`시간 넘게 안 되면 서버 주인에게 DM. 올릴 채널이 없는 게임은 안 봐요."""
+        keys = [key for key in pn.GAMES if self.channel(key) is not None]
+        limit = datetime.timedelta(hours=STALE_HOURS)
+        stale = [key for key in keys if now - self._ok_at.get(key, self._started) >= limit]
+        for key in sorted(self._alerted - set(stale)):
+            log.info("📰 %s 패치노트 확인이 다시 돼요", pn.GAMES[key].short)
+        self._alerted &= set(stale)
+
+        new = [key for key in stale if key not in self._alerted]
+        if new:
+            lines = []
+            for key in new:
+                game, ok = pn.GAMES[key], self._ok_at.get(key)
+                last = f"{ok.astimezone(pn.KST):%m/%d %H:%M}" if ok else "봇이 켜진 뒤로 없음"
+                why = self._problem.get(key, "확인이 도중에 멈췄거나 오류가 났어요")
+                lines.append(f"{game.emoji} **{game.short}** — {why}\n-# 마지막 정상 확인: {last}")
+            log.warning("📰 패치노트 확인이 %d시간 넘게 안 돼요: %s", STALE_HOURS,
+                        ", ".join(f"{pn.GAMES[k].short}({self._problem.get(k, '멈춤')})" for k in new))
+            text = (f"📰 **게임 패치노트 확인이 {STALE_HOURS}시간 넘게 안 되고 있어요.**\n" + "\n".join(lines)
+                    + "\n새 패치가 나와도 안 올라올 수 있어요. 봇은 계속 다시 시도해요.")
+            if await ops_alert.send(self.bot, "patch_notes", text, cooldown=0):
+                self._alerted.update(new)
+
+        today = now.astimezone(pn.KST).date()
+        # 못 읽고 있는 게임이 하나라도 있으면 '정상'이라고 쓰지 않아요.
+        if keys and self._logged_day != today and all(k in self._ok_at and k not in self._problem for k in keys) \
+                and not stale:
+            self._logged_day = today
+            last = min(self._ok_at[k] for k in keys).astimezone(pn.KST)
+            log.info("📰 패치노트 확인 정상: %s (마지막 확인 %s, 하루 한 번 남기는 로그)",
+                     "·".join(pn.GAMES[k].short for k in keys), f"{last:%H:%M}")
 
     async def post(self, channel: discord.TextChannel, session, article: pn.Article) -> discord.Message:
         game = pn.GAMES[article.game]
@@ -361,6 +427,17 @@ class PatchNotes(commands.Cog):
     async def check_error(self, exc: BaseException):
         log.error("📰 패치노트 확인 루프가 멈췄어요 - 다시 시작해요", exc_info=exc)
         self.check_loop.restart()
+
+    @tasks.loop(minutes=WATCH_MINUTES)
+    async def watch_loop(self):
+        try:
+            await self.watch(datetime.datetime.now(datetime.timezone.utc))
+        except Exception:  # noqa: BLE001
+            log.warning("📰 패치노트 확인 감시가 실패했어요", exc_info=True)
+
+    @watch_loop.before_loop
+    async def before_watch(self):
+        await self.bot.wait_until_ready()
 
 
 async def setup(bot: commands.Bot):

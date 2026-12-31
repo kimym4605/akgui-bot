@@ -254,6 +254,7 @@ async def test_loop():
 
     c = cog.PatchNotes.__new__(cog.PatchNotes)
     c._lock, c._warned, c._tasks = asyncio.Lock(), set(), set()
+    c._reset_watch()
 
     async def fake_post(channel, session, a):
         if channel.game != a.game:
@@ -281,6 +282,7 @@ async def test_loop():
         check("글은 그 게임 채널로", not wrong_channel, str(wrong_channel))
         lists["tft"] = None                                   # 다음 확인: 롤체 목록을 못 읽음
         lists["val"].append(art("val", 8, 20))                # 이미 올린 게임에 오래된 글이 끼어도
+        ok_before = dict(c._ok_at)
         got2 = await c.check()
     finally:
         pn.fetch_list, store.claim, store.release, store.has_any, cog.asyncio.sleep = old
@@ -295,6 +297,75 @@ async def test_loop():
     check("첫 확인에서 올린 글 = 롤체 7, 롤 5 (발표 순서대로)", got == ["tft 7", "lol 5"], str(got))
     check("두 번째 확인: 이미 올린 게임은 오래된 글을 안 올림, 목록 못 읽은 게임은 건너뜀",
           "https://playvalorant.com/p8" not in claimed and got2 == [], f"{got2} {sorted(claimed)}")
+
+
+    # 🩺 확인 시각 기록 (첫 전체 확인: 롤은 lol 4 게시 실패 / 두 번째: 롤체 목록 못 읽음, 롤은 회복)
+    check("글 올리기에 실패한 게임은 '잘 확인함'으로 안 침", set(ok_before) == {"val", "tft"}, str(ok_before))
+    check("목록을 못 읽으면 까닭이 남고 시각은 그대로, 회복한 게임은 까닭이 지워짐",
+          set(c._problem) == {"tft"} and c._ok_at["tft"] == ok_before["tft"] and "lol" in c._ok_at, str(c._problem))
+
+
+async def test_watch():
+    print("[6] 🩺 확인이 잘 되고 있나")
+    import logging
+    from cogs import patch_notes as cog
+
+    c = cog.PatchNotes.__new__(cog.PatchNotes)
+    c.bot = None
+    c._reset_watch()
+    c.channel = lambda key: object() if key != "tft" else None      # 롤체는 올릴 채널이 없음
+    dms, logs, dm_ok = [], [], [True]
+
+    async def fake_send(bot, kind, text, **kw):
+        dms.append(text)
+        return dm_ok[0]
+
+    class Catch(logging.Handler):
+        def emit(self, r):
+            logs.append(r.getMessage())
+
+    handler, level = Catch(), cog.log.level
+    cog.log.addHandler(handler)
+    cog.log.setLevel(logging.INFO)
+    old, cog.ops_alert.send = cog.ops_alert.send, fake_send
+    normal = lambda: sum("확인 정상" in x for x in logs)  # noqa: E731
+    h = lambda n: t0 + timedelta(hours=n)  # noqa: E731
+    try:
+        t0 = c._started = datetime(2026, 12, 31, 3, 0, tzinfo=timezone.utc)      # 12:00 KST
+        await c.watch(h(0))
+        check("켜자마자(아직 확인 전)엔 '정상' 로그도 DM도 없음", not logs and not dms, f"{logs} {dms}")
+        c._ok_at = {"val": h(0), "lol": h(0)}
+        await c.watch(h(0.1))
+        await c.watch(h(1))
+        check("잘 되면 '정상' 로그는 하루 한 번, 채널 없는 롤체는 안 적음",
+              normal() == 1 and "발로·롤 " in logs[0] and not dms, str(logs))
+        c._ok_at = {"val": h(12.5), "lol": h(12.5)}
+        await c.watch(h(12.6))
+        check("KST 날짜가 바뀌면 다시 한 번", normal() == 2, str(logs))
+        c._ok_at["val"], c._problem["lol"] = h(15.4), "공식 사이트를 못 읽었어요"
+        await c.watch(h(15.4))
+        check(f"{cog.STALE_HOURS}시간 전에는 DM 없음", not dms, str(dms))
+        dm_ok[0] = False
+        await c.watch(h(15.5))
+        dm_ok[0] = True
+        await c.watch(h(15.6))
+        await c.watch(h(15.7))
+        check("3시간 넘으면 그 게임만 까닭과 함께 DM, 실패하면 다시, 보낸 뒤엔 또 안 보냄",
+              len(dms) == 2 and "롤" in dms[1] and "못 읽었어요" in dms[1] and "발로" not in dms[1], str(dms))
+        c._ok_at["lol"] = h(16)
+        c._problem.clear()
+        await c.watch(h(16.1))
+        check("다시 되면 기록하고 DM 표시를 풂", not c._alerted and any("다시 돼요" in x for x in logs), str(logs))
+        await c.watch(h(20))
+        check("확인 루프가 통째로 멈추면(까닭 없음) 전부 DM", len(dms) == 3 and "발로" in dms[2] and "멈췄거나" in dms[2],
+              str(dms[2:]))
+        n = normal()
+        await c.watch(h(40))
+        check("안 되는 동안엔 날이 바뀌어도 '정상'이라고 안 씀", normal() == n, str(logs))
+    finally:
+        cog.ops_alert.send = old
+        cog.log.removeHandler(handler)
+        cog.log.setLevel(level)
 
 
 async def test_live():
@@ -321,6 +392,7 @@ test_body()
 test_agents()
 test_summary_and_embed()
 asyncio.run(test_loop())
+asyncio.run(test_watch())
 if "--live" in sys.argv:
     asyncio.run(test_live())
 
